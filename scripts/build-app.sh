@@ -2,14 +2,16 @@
 # Builds dist/Undertone.app, or the folder given as the first argument. Set SIGN_ID to a Developer ID to sign for distribution.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-swift build -c release --product Undertone
+# The build folder's path ends up inside the program, so scripts/package.sh passes a neutral one.
+BUILD="${BUILD_DIR:-.build}"
+swift build -c release --product Undertone --scratch-path "$BUILD"
 APP="${1:-dist}/Undertone.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/Undertone "$APP/Contents/MacOS/"
+cp "$BUILD/release/Undertone" "$APP/Contents/MacOS/"
 # Runtime for the cleanup model, Apple Silicon half only.
 mkdir -p "$APP/Contents/Frameworks"
-cp -R .build/release/llama.framework "$APP/Contents/Frameworks/"
+cp -R "$BUILD/release/llama.framework" "$APP/Contents/Frameworks/"
 LIB="$APP/Contents/Frameworks/llama.framework/Versions/A"
 rm -rf "$LIB/Headers" "$LIB/Modules" "$APP/Contents/Frameworks/llama.framework/Headers" "$APP/Contents/Frameworks/llama.framework/Modules"
 /usr/bin/lipo "$LIB/llama" -thin arm64 -output "$LIB/llama.thin" && mv "$LIB/llama.thin" "$LIB/llama"
@@ -20,6 +22,7 @@ for r in $(/usr/bin/otool -l "$APP/Contents/MacOS/Undertone" | awk '/ path .*Xco
 done
 cp Resources/Info.plist "$APP/Contents/"
 cp LICENSE THIRD_PARTY.md "$APP/Contents/Resources/"
+cp -R Resources/Licences "$APP/Contents/Resources/"
 ICONS=$(mktemp -d)/AppIcon.iconset
 swift scripts/icon.swift "$ICONS"
 iconutil -c icns "$ICONS" -o "$APP/Contents/Resources/AppIcon.icns"

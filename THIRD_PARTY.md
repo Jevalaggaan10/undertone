@@ -11,3 +11,5 @@
 | [Parakeet TDT 0.6B v2](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml), by NVIDIA | CC-BY-4.0 | Optional speech model. |
 
 Model licences are as tagged on Hugging Face on 25 December 2026.
+
+Full licence texts of the code inside the app are in [Resources/Licences](Resources/Licences), and in the app under `Contents/Resources/Licences`.

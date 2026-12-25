@@ -40,8 +40,8 @@ Learned from 898 before-and-after pairs in one user's own local history, and fro
 
 | Feature | Wispr Flow | Undertone 0.3 |
 |---|---|---|
-| Price | Free up to a weekly limit, then $15 a month | Free, no limit |
-| Works offline | No | Yes |
+| Price | Free up to a weekly limit, then $15 a month, or $12 paid yearly | Free, no limit |
+| Works offline | No. Saves the audio to retry | Yes |
 | Hold to talk, hands-free, cancel | Yes | Yes |
 | Filler removal, self-correction, lists | Yes | Yes. Finds fewer of the lists nobody asked for |
 | Dictionary, snippets, learned words | Yes | Yes, with import |
@@ -50,7 +50,7 @@ Learned from 898 before-and-after pairs in one user's own local history, and fro
 | Live words while speaking | Not seen in the bundle or docs | Yes |
 | Languages | 100+ | 14, or 25 European with another model. Cleanup is English only |
 | Meeting notes, calendar, teams, sync | Yes | No |
-| Windows, Linux, iPhone, Android | Yes | No, Mac only |
+| Windows, Linux, iPhone, iPad, Android | Yes | No, Mac only |
 
 The free plan [warns at 2,000 words a week and stops at 5,000](https://docs.wisprflow.ai/articles/4760791189) on desktop.
 

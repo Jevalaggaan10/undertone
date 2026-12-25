@@ -13,19 +13,56 @@ Most dictation apps ask you to trust them. Undertone shows its work:
 
 We looked at 962 other open source dictation projects and [did not find most of these anywhere else](docs/landscape.md).
 
+**[Download for Mac](https://github.com/Jevalaggaan10/undertone/releases/latest/download/Undertone.dmg)** · [How it compares with Wispr Flow](#undertone-and-wispr-flow)
+
 Needs an Apple Silicon Mac with macOS 14 or later. Voice edits use Apple Intelligence on macOS 26, or Ollama.
 
 ## Install
 
-There is no signed download yet, so build it (needs Xcode):
+**[Download Undertone for Mac](https://github.com/Jevalaggaan10/undertone/releases/latest/download/Undertone.dmg)** (Apple Silicon, macOS 14 or later)
+
+1. Open the file and drag Undertone to Applications.
+2. Open it. macOS says it cannot check the app, because it is not signed with a paid Apple developer account. Click Done.
+3. Go to System Settings > Privacy & Security, scroll down and click **Open Anyway** next to Undertone. You do this once per version.
+4. Allow the microphone and Accessibility. Undertone then downloads its two models once, about 1.1 GB together.
+
+If you would rather not run an app Apple has not checked, build it yourself. It needs Xcode:
 
 ```bash
 ./scripts/build-app.sh
 ```
 
-Move `dist/Undertone.app` to Applications and open it. It asks for microphone and Accessibility access and downloads two models once, about 1.1 GB together.
+Then move `dist/Undertone.app` to Applications. Each [release](https://github.com/Jevalaggaan10/undertone/releases) lists the download's SHA-256.
 
-The build is signed ad hoc, so macOS asks for both permissions again after every rebuild. Set `SIGN_ID` to your own signing identity to avoid that.
+macOS asks for both permissions again after every update or rebuild, because the app has no developer signature. Set `SIGN_ID` to your own signing identity to avoid that in your builds.
+
+## Undertone and Wispr Flow
+
+| | Undertone 0.3 | Wispr Flow |
+|---|---|---|
+| Price | Free | Free with a weekly limit, or [$15 a month, $12 if paid yearly](https://wisprflow.ai/pricing) |
+| Word limit | None | Free plan on desktop: [warning at 2,000 a week, stop at 5,000](https://docs.wisprflow.ai/articles/4760791189) |
+| Account | None | [Required](https://docs.wisprflow.ai/articles/2772472373-what-is-flow) |
+| Where speech becomes text | On your Mac | [Always in the cloud](https://wisprflow.ai/privacy) |
+| Works without internet | Yes, after the first download | [No](https://docs.wisprflow.ai/articles/2772472373-what-is-flow). Saves the audio to retry |
+| Source code | Open, MIT | Closed |
+| Wait after you let go, median | **160 ms** | 574 ms |
+| Wait after you let go, slowest 1 in 10 | **336 ms** or more | 843 ms or more |
+| Size on disk | 33 MB app and 1.1 GB of models | 623 MB app |
+| Cleanup, self-correction, lists, paragraphs | Yes, but catches fewer lists | Yes |
+| Dictionary, snippets, style by app, voice edits | Yes | Yes |
+| See what the cleanup changed | Word by word. Click a word to hear it | [Shows the original text](https://docs.wisprflow.ai/articles/5373093536-how-do-i-use-smart-formatting-and-backtrack) and can undo the cleanup |
+| Fix text already typed by saying "No, I said…" | Yes | Not found. [Corrects you within one dictation](https://docs.wisprflow.ai/articles/5373093536-how-do-i-use-smart-formatting-and-backtrack) |
+| Languages | 14, or 25 with another model. Cleanup in English only | **100+** |
+| Platforms | Mac with Apple Silicon | **Mac, Windows, Linux, iPhone, iPad, Android** |
+| Meeting notes, teams, sync between devices | No | **Yes** |
+| Security audits | None | **SOC 2 Type II, ISO 27001** |
+
+**Pick Wispr Flow** if you need your phone or Windows, a language other than English cleaned up, meeting notes, or company support. **Pick Undertone** if you want it free, private, offline and fast on a Mac.
+
+About the numbers: the waits come from the same 151 real dictations by one person on an M2 MacBook, using Undertone 0.2 and Wispr Flow's own log. Undertone's leave out stopping the microphone and pasting, and Wispr's may include them. We have not measured which is more accurate, because nobody has typed out what was really said in those recordings. Wispr Flow was version 1.6.1948, and its prices and features were checked on 25 December 2026. "Not found" means we did not find it in its help pages. [Full method and results](docs/wispr-flow-teardown.md).
+
+Undertone is not affiliated with Wispr. Wispr Flow is their trademark.
 
 ## Use
 
