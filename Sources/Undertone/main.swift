@@ -224,7 +224,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Developer aid: UNDERTONE_SNAPSHOT=/some/folder draws every page to a PNG and quits.
+    /// Add UNDERTONE_DARK=1 to draw them in dark mode.
     private func snapshot(to folder: String) {
+        if ProcessInfo.processInfo.environment["UNDERTONE_DARK"] != nil { NSApp.appearance = NSAppearance(named: .darkAqua) }
         Task {
             while !app.isReady { try? await Task.sleep(nanoseconds: 300_000_000) }
             for p in Page.allCases {

@@ -12,7 +12,10 @@ Hold a key, speak, and clean text appears.
 ![macOS 14 or later](https://img.shields.io/badge/macOS-14%2B-555?style=flat-square)
 [![MIT license](https://img.shields.io/badge/License-MIT-555?style=flat-square)](LICENSE)
 
-<img src="docs/images/receipt.png" width="640" alt="Every word you said, with the ones Undertone left out crossed out, above the text it typed">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/receipt-dark.png">
+  <img src="docs/images/receipt-light.png" width="640" alt="Every word you said, with the ones Undertone left out crossed out, above the text it typed">
+</picture>
 
 </div>
 
@@ -49,7 +52,7 @@ Or build it with Xcode: `./scripts/build-app.sh`
 
 ## Use
 
-| | |
+| Key | Action |
 |---|---|
 | Hold **Fn** | Dictate |
 | Double-tap **Fn** | Dictate hands-free, tap to finish |
