@@ -102,6 +102,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var avoidBluetoothMic = true
     public var microphoneID: String? = nil
     public var learnWords = true
+    public var voiceFixes = true
+    public var carryText = true
+    /// Refuse all network access once the models are installed.
+    public var seal = true
     public var transformKeys = false
     public var transforms = Transform.defaults
     public var useCursorContext = true
@@ -145,6 +149,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         avoidBluetoothMic = get(.avoidBluetoothMic, d.avoidBluetoothMic)
         microphoneID = (try? c.decodeIfPresent(String.self, forKey: .microphoneID)) ?? nil
         learnWords = get(.learnWords, d.learnWords)
+        voiceFixes = get(.voiceFixes, d.voiceFixes)
+        carryText = get(.carryText, d.carryText)
+        seal = get(.seal, d.seal)
         transformKeys = get(.transformKeys, d.transformKeys)
         transforms = get(.transforms, d.transforms)
         useCursorContext = get(.useCursorContext, d.useCursorContext)

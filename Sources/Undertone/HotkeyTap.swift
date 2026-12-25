@@ -7,7 +7,7 @@ import UndertoneCore
 /// Runs on its own thread: an event tap on a busy main thread would make the whole Mac's keyboard lag.
 /// Keystrokes are only compared with the hotkey and never stored.
 final class HotkeyTap {
-    enum Event { case start(command: Bool), command, lock, finish, cancel, pasteLast, transform(Int) }
+    enum Event { case start(command: Bool), command, lock, finish, cancel, pasteLast, transform(Int), place, dropCarried }
 
     static let ownEvent: Int64 = 0x554E_4452  // marks events Undertone itself posts
 
@@ -25,6 +25,10 @@ final class HotkeyTap {
     var isRunning: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
 
     private var transformCount = 0
+    private var carrying = false
+
+    /// While text is waiting for a place, the next click and Escape are about that text.
+    func setCarrying(_ on: Bool) { lock.withLock { carrying = on } }
 
     func configure(_ c: HotkeyChoice) { lock.withLock { choice = c } }
     /// How many of Option+1 to Option+9 to claim. 0 leaves them to other apps.
@@ -32,7 +36,7 @@ final class HotkeyTap {
 
     func start() -> Bool {
         if tap != nil { return true }
-        let types: [CGEventType] = [.keyDown, .flagsChanged, .leftMouseDown]
+        let types: [CGEventType] = [.keyDown, .flagsChanged, .leftMouseDown, .leftMouseUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << CGEventMask($1.rawValue)) }
         let me = Unmanaged.passUnretained(self).toOpaque()
         guard let t = CGEvent.tapCreate(
@@ -74,6 +78,8 @@ final class HotkeyTap {
         switch type {
         case .leftMouseDown:
             onUserInput?()
+        case .leftMouseUp:
+            if lock.withLock({ carrying }) { onEvent?(.place) }
         case .flagsChanged:
             return modifier(event, now) ? nil : pass
         case .keyDown:
@@ -82,6 +88,10 @@ final class HotkeyTap {
             let flags = event.flags
             if code == kVK_ANSI_V, flags.contains([.maskControl, .maskCommand]), !flags.contains(.maskShift) {
                 onEvent?(.pasteLast)
+                return nil
+            }
+            if code == kVK_Escape, lock.withLock({ carrying && !machine.isActive }) {
+                onEvent?(.dropCarried)
                 return nil
             }
             let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]

@@ -65,6 +65,19 @@ struct SettingsPage: View {
                     Text("The text you edit is sent to this server. Dictation and audio are not.").foregroundStyle(.secondary)
                 }
             } header: { Text("Voice edits and transforms") }
+            Section {
+                Toggle("Cut off the network once the models are installed", isOn: $app.settings.seal)
+                    .disabled(app.settings.rewriter == .custom)
+                if app.needsRestart {
+                    HStack {
+                        Text("This change needs the network. Restart to allow it until everything is downloaded.")
+                        Spacer()
+                        Button("Restart Undertone") { app.restart() }
+                    }
+                }
+            } header: { Text("Network") } footer: {
+                Text(app.settings.rewriter == .custom ? "Not available while voice edits use a custom server." : "macOS itself then refuses every connection Undertone tries. It cannot be undone without a restart.")
+            }
             Section("Privacy") {
                 Toggle("Keep history", isOn: $app.settings.keepHistory)
                 Picker("Keep recordings", selection: $app.settings.audioDays) {
@@ -72,6 +85,8 @@ struct SettingsPage: View {
                 }.disabled(!app.settings.keepHistory)
                 Toggle("Read the text around the cursor to match spacing and capitals", isOn: $app.settings.useCursorContext)
                 Toggle("Learn words I correct after dictating", isOn: $app.settings.learnWords)
+                Toggle("Fix what I just dictated when I say “no, I said…”", isOn: $app.settings.voiceFixes)
+                Toggle("Hold text until I click somewhere, if there is nowhere to type", isOn: $app.settings.carryText)
                 ForEach(app.settings.blockedApps, id: \.self) { id in
                     HStack {
                         Text("Off in \(name(id))"); Spacer()

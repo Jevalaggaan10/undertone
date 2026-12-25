@@ -71,13 +71,12 @@ public actor SpeechEngine {
             self.manager = manager
             cohere = nil
         } else {
-            let root = AsrModels.defaultCacheDirectory().deletingLastPathComponent()
-            let repo = Repo.cohereTranscribe2NanoCoreml
-            let folder = root.appendingPathComponent(repo.folderName)
-            let variant = "base"
-            if !FileManager.default.fileExists(atPath: folder.appendingPathComponent(".complete").path) {
-                try await ModelHub.download(repo, to: root, variant: variant) { progress?($0.fractionCompleted) }
-                FileManager.default.createFile(atPath: folder.appendingPathComponent(".complete").path, contents: nil)
+            let folder = Self.nanoFolder
+            if !Self.isInstalled(model) {
+                try await ModelHub.download(.cohereTranscribe2NanoCoreml, to: Self.modelsRoot) {
+                    progress?($0.fractionCompleted)
+                }
+                FileManager.default.createFile(atPath: folder.appendingPathComponent(Self.nanoMarker).path, contents: nil)
             }
             cohere = (CoherePipeline(), try await CoherePipeline.loadModels(
                 encoderDir: folder, decoderDir: folder, vocabDir: folder, model: .transcribe2Nano, wordTimestamps: false))
@@ -118,6 +117,36 @@ public actor SpeechEngine {
             reuse: session?.context)
         return Transcript(
             text: result.text, confidence: result.confidence, seconds: Date().timeIntervalSince(start))
+    }
+
+    private static let nanoMarker = ".complete-with-word-times"
+    private static var modelsRoot: URL { AsrModels.defaultCacheDirectory().deletingLastPathComponent() }
+    private static var nanoFolder: URL {
+        modelsRoot.appendingPathComponent(Repo.cohereTranscribe2NanoCoreml.folderName)
+    }
+
+    /// Whether a model can be loaded without going online.
+    public static func isInstalled(_ model: SpeechModel) -> Bool {
+        guard let version = model.version else {
+            return FileManager.default.fileExists(atPath: nanoFolder.appendingPathComponent(nanoMarker).path)
+        }
+        return AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: version), version: version)
+    }
+
+    /// Every word with the moment it was spoken. Slower than `transcribe`, so only used on request.
+    public func words(_ samples: [Float], language: String? = nil) async throws -> [SpokenWord] {
+        if cohere != nil {
+            let folder = Self.nanoFolder
+            let models = try await CoherePipeline.loadModels(
+                encoderDir: folder, decoderDir: folder, vocabDir: folder, model: .transcribe2Nano, wordTimestamps: true)
+            let r = try await CoherePipeline().transcribeLong(
+                audio: samples, models: models, language: language.flatMap { CohereAsrConfig.Language(rawValue: $0) })
+            return (r.wordTimings ?? []).map { SpokenWord(text: $0.word, start: $0.startTime, end: $0.endTime) }
+        }
+        guard let manager else { throw SpeechError.notLoaded }
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let r = try await manager.transcribe(samples, decoderState: &state)
+        return buildWordTimings(from: r.tokenTimings ?? []).map { SpokenWord(text: $0.word, start: $0.startTime, end: $0.endTime) }
     }
 
     public static var languages: [(code: String, name: String)] {

@@ -108,6 +108,30 @@ case "format":
     if let k = args.firstIndex(of: "--show") {
         for x in worst.filter({ $0.1.count < 300 }).sorted(by: { $0.0 > $1.0 }).prefix(Int(args[k + 1])!) { print("\n[\(x.0)] RAW:", x.1, "\n  THEIRS:", x.2, "\n  OURS:  ", x.3) }
     }
+case "spec":
+    let all = Behaviour.examples(try String(contentsOfFile: args.count > 1 ? args[1] : "spec/behaviour.txt", encoding: .utf8))
+    for e in all where !e.passes { print("line \(e.line): \(e.said)\n  should be: \(e.typed)\n  is:        \(e.got)") }
+    print("\(all.filter(\.passes).count) of \(all.count) examples pass")
+case "seal":
+    // seal <audio>: cuts off the network, then runs everything the app does.
+    let engine = SpeechEngine()
+    try await engine.load(AppSettings().model)
+    _ = await LocalModel.shared.prepare()
+    print("before:", await Seal.attempt(), " seal engaged:", Seal.engage(ollama: false), " after:", await Seal.attempt())
+    let audio = try SpeechEngine.loadAudio(URL(fileURLWithPath: args[1]))
+    let heard = try await engine.transcribe(audio)
+    print("speech:", heard.text)
+    let done = await Finisher(settings: AppSettings(), lexicon: Lexicon()).finish(heard.text, category: .other)
+    print("cleanup:", done.text)
+    do { print("edit:", try await Rewriter(settings: AppSettings()).edit(selection: "hey send me the file", instruction: "make this polite")) }
+    catch { print("edit failed:", error.localizedDescription) }
+    let t0 = Date()
+    let said = try await engine.words(audio)
+    print("word times in", Int(Date().timeIntervalSince(t0) * 1000), "ms")
+    for l in Receipt(said: said, typed: done.text).lines { print(String(format: "  %5.2f-%5.2f", l.word.start, l.word.end), l.word.text, l.fate == .kept ? "" : "\(l.fate)") }
+    let second = SpeechEngine()
+    try await second.load(.ultra)
+    print("second model while sealed:", try await second.transcribe(audio).text)
 case "memory":
     func footprint() -> Int {
         var info = task_vm_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / 4)

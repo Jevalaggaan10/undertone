@@ -38,7 +38,7 @@ Learned from 898 before-and-after pairs in one user's own local history, and fro
 
 ## Features and where Undertone stands
 
-| Feature | Wispr Flow | Undertone 0.2 |
+| Feature | Wispr Flow | Undertone 0.3 |
 |---|---|---|
 | Price | Free up to a weekly limit, then $15 a month | Free, no limit |
 | Works offline | No | Yes |

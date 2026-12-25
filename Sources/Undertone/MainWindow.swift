@@ -2,12 +2,14 @@ import SwiftUI
 import UndertoneCore
 
 enum Page: String, CaseIterable, Identifiable {
-    case home = "Home", history = "History", dictionary = "Dictionary", snippets = "Snippets", style = "Style", settings = "Settings"
+    case home = "Home", history = "History", speaking = "Speaking", compare = "Hearing Test", dictionary = "Dictionary", snippets = "Snippets", style = "Style", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .home: return "waveform"
         case .history: return "clock"
+        case .speaking: return "chart.bar"
+        case .compare: return "ear"
         case .dictionary: return "character.book.closed"
         case .snippets: return "text.insert"
         case .style: return "textformat"
@@ -38,6 +40,8 @@ struct MainWindow: View {
         switch page {
         case .home: HomePage(app: app)
         case .history: HistoryPage(app: app, controller: controller)
+        case .speaking: SpeakingPage(app: app)
+        case .compare: HearingTestPage(app: app)
         case .dictionary: DictionaryPage(app: app)
         case .snippets: SnippetsPage(app: app)
         case .style: StylePage(app: app)
@@ -69,6 +73,7 @@ struct HomePage: View {
                     SetupList(app: app)
                 }
                 notices
+                SealRow(app: app)
                 TextField("Click here and try it", text: $tryIt, axis: .vertical)
                     .lineLimit(3...6).textFieldStyle(.roundedBorder).font(.body)
                 HStack(alignment: .top, spacing: 32) {
@@ -82,6 +87,7 @@ struct HomePage: View {
                     shortcut("Hold \(app.settings.hotkey.short)", "Dictate")
                     shortcut("Double-tap \(app.settings.hotkey.short)", "Dictate hands-free. Tap once to finish")
                     shortcut("\(app.settings.hotkey.short) + \(app.settings.hotkey == .rightControl ? "⇧" : "⌃")", "Say how to change the selected text")
+                    shortcut("“No, I said…”", "Fix what you just dictated. “Change Tuesday to Friday” and “scratch that” work too")
                     shortcut("⌃⌘V", "Paste the last dictation again")
                     shortcut("esc", "Cancel")
                 }
@@ -175,6 +181,7 @@ struct HistoryPage: View {
     let controller: DictationController
     @State private var confirmClear = false
     @State private var showRaw: String?
+    @State private var receipt: Dictation?
 
     var body: some View {
         Group {
@@ -187,6 +194,7 @@ struct HistoryPage: View {
             }
         }
         .searchable(text: $app.search, prompt: "Search text or app")
+        .sheet(item: $receipt) { ReceiptView(app: app, dictation: $0) }
         .toolbar { Button("Delete All") { confirmClear = true }.disabled(app.recent.isEmpty) }
         .confirmationDialog("Delete all history and recordings?", isPresented: $confirmClear) {
             Button("Delete All", role: .destructive) { app.history.deleteAll(); app.refresh() }
@@ -208,6 +216,7 @@ struct HistoryPage: View {
                 if d.raw != d.text, !d.raw.isEmpty {
                     Button(showRaw == d.id ? "Show Final" : "Show Original") { showRaw = showRaw == d.id ? nil : d.id }
                 }
+                if d.audio != nil { Button("Listen") { receipt = d } }
                 if d.audio != nil { Button("Transcribe Again") { Task { await controller.retry(d) } } }
                 Button("Copy") {
                     NSPasteboard.general.clearContents()

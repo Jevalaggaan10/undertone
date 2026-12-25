@@ -3,7 +3,7 @@ import SwiftUI
 
 @MainActor
 final class OverlayModel: ObservableObject {
-    enum Stage: Equatable { case arming, listening, working(String), message(String) }
+    enum Stage: Equatable { case arming, listening, working(String), message(String), carrying(String) }
     @Published var stage = Stage.arming
     @Published var isCommand = false
     @Published var isLocked = false
@@ -72,6 +72,16 @@ final class Overlay {
             try? await Task.sleep(nanoseconds: 2_800_000_000)
             if !Task.isCancelled { self?.hide() }
         }
+    }
+
+    /// Stays up until the text has found a place.
+    func showCarrying(_ text: String) {
+        hideTask?.cancel()
+        panel.ignoresMouseEvents = true
+        model.isLocked = false
+        model.preview = ""
+        model.stage = .carrying(text)
+        present()
     }
 
     func hide() {
@@ -148,6 +158,13 @@ struct OverlayView: View {
             case .working(let what):
                 ProgressView().controlSize(.small).scaleEffect(0.75).frame(width: 14, height: 14)
                 if !what.isEmpty { Text(what).foregroundStyle(.white.opacity(0.75)) }
+            case .carrying(let text):
+                Image(systemName: "hand.point.up.left").foregroundStyle(accent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Click where this should go").foregroundStyle(.white.opacity(0.92))
+                    Text(text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(1).truncationMode(.tail)
+                }
+                .frame(maxWidth: 320, alignment: .leading).fixedSize(horizontal: true, vertical: false).padding(.vertical, 6)
             case .message(let text):
                 Text(text).foregroundStyle(.white.opacity(0.92)).lineLimit(2).multilineTextAlignment(.center)
             }

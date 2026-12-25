@@ -34,7 +34,10 @@ final class DictationController {
     private var draftTask: Task<Void, Never>?
     private var learnTask: Task<Void, Never>?
     private var count = 0
-    private var lastInsert: (bundle: String, text: String)?
+    private struct Inserted { var bundle: String; var text: String; var at = Date(); var rich = false }
+    private var lastInsert: Inserted?
+    private var carried: (text: String, html: String?)?
+    private var carryTimeout: Task<Void, Never>?
     private var movedSinceInsert = true
 
     init(app: AppModel) {
@@ -65,6 +68,8 @@ final class DictationController {
         case .cancel: cancel()
         case .pasteLast: pasteLast()
         case .transform(let n): transform(n)
+        case .place: place()
+        case .dropCarried: stopCarrying(); overlay.showMessage("Left on the clipboard")
         }
     }
 
@@ -89,6 +94,7 @@ final class DictationController {
             return refuse("Dictation is off in \(target?.localizedName ?? "this app")")
         }
         learnTask?.cancel()
+        stopCarrying()
         count += 1
         let draft = LiveDraft(engine: app.engine, finisher: finisher, category: .of(bundleID: target?.bundleIdentifier))
         let job = Job(number: count, target: target, draft: draft, isCommand: command)
@@ -217,6 +223,7 @@ final class DictationController {
     private func insert(_ done: Finisher.Result, _ entry: inout Dictation, _ job: Job) async {
         let focus = app.settings.useCursorContext || app.settings.learnWords ? Focus.read() : Focus()
         guard !focus.isSecure else { return say("Not typing into a password field") }
+        if await fixLast(entry.raw, focus, &entry, job) { return }
         guard !done.text.isEmpty || done.pressReturn else { return say("Only filler words, nothing to type") }
         let follows = !movedSinceInsert && lastInsert?.bundle == job.bundle && !(lastInsert?.text.last?.isWhitespace ?? true)
         let text = TextPipeline.fit(
@@ -230,13 +237,88 @@ final class DictationController {
         // Real lists where rich text is normal. Chat boxes and code get plain text.
         let rich = [.email, .other].contains(AppCategory.of(bundleID: job.bundle)) ? Finisher.html(text) : nil
         let landed = text.isEmpty ? true : await inserter.insert(text, html: rich)
-        guard landed else { return say("Nowhere to type. Copied, press ⌘V to paste") }
+        guard landed else { return carry(text, html: rich) }
         if done.pressReturn { inserter.pressReturn() }
-        lastInsert = done.pressReturn ? nil : (job.bundle, text)
+        lastInsert = done.pressReturn ? nil : Inserted(bundle: job.bundle, text: text, rich: rich != nil)
         movedSinceInsert = false
         if app.settings.sounds, recording == nil { Sounds.done() }
         clearOverlay()
         if app.settings.learnWords, recording == nil, let e = focus.element { watchForFixes(e, inserted: done.text) }
+    }
+
+    // MARK: Fixing by voice
+
+    /// "No, I said Qwen" right after dictating repairs that text. Returns false for ordinary speech.
+    private func fixLast(_ said: String, _ focus: Focus, _ entry: inout Dictation, _ job: Job) async -> Bool {
+        guard app.settings.voiceFixes, let last = lastInsert, !last.rich, !movedSinceInsert, last.bundle == job.bundle,
+            Date().timeIntervalSince(last.at) < 90, let change = VoiceFix.apply(said, to: last.text)
+        else { return false }
+        // If the app shows what is before the cursor, make sure it is still our text.
+        if let before = focus.context.before {
+            func flat(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            guard flat(before).hasSuffix(flat(String(last.text.suffix(40)))) else { return false }
+        }
+        let edit = VoiceFix.edit(from: last.text, to: change.text)
+        guard edit.delete <= 600 else { return false }
+        await inserter.deleteBack(edit.delete)
+        if !edit.insert.isEmpty, !(await inserter.insert(edit.insert)) {
+            say("Could not type the fix. It is copied")
+            return true
+        }
+        lastInsert = change.text.isEmpty ? nil : Inserted(bundle: job.bundle, text: change.text)
+        movedSinceInsert = false
+        entry.text = change.text
+        entry.status = "fix"
+        entry.latencyMs = Date().timeIntervalSince(job.released) * 1000
+        remember(entry, audio: job.audio)
+        if let w = change.learned, w.split(separator: " ").count <= 3 {
+            let known = NSSpellChecker.shared.checkSpelling(of: w.lowercased(), startingAt: 0).location == NSNotFound
+            if !known, app.lexicon.add(word: w) { say("Fixed, and learned “\(w)”"); return true }
+        }
+        clearOverlay()
+        return true
+    }
+
+    // MARK: Carrying
+
+    /// Nothing took the text, so keep hold of it until the user clicks into a field.
+    private func carry(_ text: String, html: String?) {
+        guard app.settings.carryText, recording == nil else { return say("Nowhere to type. Copied, press ⌘V to paste") }
+        carried = (text, html)
+        tap.setCarrying(true)
+        overlay.showCarrying(text)
+        carryTimeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 45_000_000_000)
+            guard !Task.isCancelled, let self, self.carried != nil else { return }
+            self.stopCarrying()
+            self.say("Left on the clipboard")
+        }
+    }
+
+    private func stopCarrying() {
+        inserter.returnDisplaced(ifStill: "")
+        carried = nil
+        carryTimeout?.cancel()
+        tap.setCarrying(false)
+    }
+
+    private func place() {
+        guard let c = carried, finishing == 0 else { return }
+        finishing += 1
+        Task {
+            defer { finishing -= 1 }
+            // Let the click move the focus first.
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            let focus = Focus.read()
+            guard !focus.isSecure, carried != nil else { return }
+            let text = TextPipeline.fit(c.text, into: app.settings.useCursorContext ? focus.context : CursorContext())
+            guard await inserter.insert(text, html: c.html) else { return }
+            inserter.returnDisplaced(ifStill: c.text)
+            stopCarrying()
+            clearOverlay()
+            lastInsert = Inserted(bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "", text: text, rich: c.html != nil)
+            movedSinceInsert = false
+        }
     }
 
     private func runCommand(_ instruction: String, _ entry: inout Dictation, _ job: Job) async throws {

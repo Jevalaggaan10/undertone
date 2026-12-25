@@ -166,6 +166,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 print("SELFTEST round \(round): inserted \(v.string.count - length) characters, front \(front), still active \(NSApp.isActive), key \(w.isKeyWindow), cursor \(v.selectedRange().location) of \(v.string.count), bar \(controller.overlay.model.stage), saved \(app.history.recent().count)")
             }
             print("SELFTEST text: [\(v.string.prefix(300))]")
+            if let dir = ProcessInfo.processInfo.environment["UNDERTONE_SELFTEST_FIXES"], NSApp.isActive, w.isKeyWindow {
+                func load(_ n: String) -> [Float] { (try? SpeechEngine.loadAudio(URL(fileURLWithPath: "\(dir)/\(n).wav"))) ?? [] }
+                v.string = ""
+                for step in ["say", "change", "isaid", "scratch"] {
+                    await controller.simulate(load(step))
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    print("SELFTEST after \(step): [\(v.string)]")
+                }
+                // Nothing focused: the text has to wait, then land once a field is clicked.
+                w.makeFirstResponder(nil)
+                await controller.simulate(load("say"))
+                print("SELFTEST nowhere to type:", controller.overlay.model.stage)
+                w.makeFirstResponder(v)
+                controller.handle(.place)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                print("SELFTEST after click: [\(v.string)]")
+            }
+            print("SELFTEST network:", app.isSealed ? "cut off" : "open", await Seal.attempt())
             print("SELFTEST clipboard restored:", pb.string(forType: .string) == marker)
             print("SELFTEST latency ms:", app.history.recent(limit: 2).map { Int($0.latencyMs) })
             Inserter.restore(before, to: pb)
@@ -222,10 +240,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 draw(h, "\(folder)/\(p.rawValue).png")
                 w.close()
             }
+            if let d = app.recent.first(where: { $0.audio != nil }) {
+                let h = NSHostingView(rootView: ReceiptView(app: app, dictation: d).background(Color(nsColor: .windowBackgroundColor)))
+                h.frame = NSRect(x: 0, y: 0, width: 600, height: 480)
+                let w = NSWindow(contentRect: h.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                w.isReleasedWhenClosed = false
+                w.contentView = h
+                w.orderBack(nil)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                draw(h, "\(folder)/Receipt.png")
+                w.close()
+            }
+            let h = NSHostingView(rootView: HearingTestPage(app: app, autostart: true).background(Color(nsColor: .windowBackgroundColor)))
+            h.frame = NSRect(x: 0, y: 0, width: 690, height: 560)
+            let w = NSWindow(contentRect: h.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.contentView = h
+            w.orderBack(nil)
+            try? await Task.sleep(nanoseconds: 9_000_000_000)
+            draw(h, "\(folder)/Hearing Test running.png")
+            w.close()
             let stages: [(String, OverlayModel.Stage, Bool, String)] = [
                 ("listening", .listening, false, "So the plan for tomorrow is to ship the first build and then"),
                 ("locked", .listening, true, ""), ("working", .working(""), false, ""),
                 ("message", .message("Nowhere to type. Copied, press ⌘V to paste"), false, ""),
+                ("carrying", .carrying("Ask Sam about the numbers for Friday."), false, ""),
             ]
             for (name, stage, locked, preview) in stages {
                 let m = OverlayModel()

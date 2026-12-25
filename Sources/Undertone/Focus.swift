@@ -62,6 +62,15 @@ final class Inserter: NSObject, NSPasteboardItemDataProvider {
     private var requested = false
     private var lastRequest = Date.distantPast
 
+    /// The clipboard from before a paste that nothing took.
+    private var displaced: Saved?
+
+    /// Puts that clipboard back, once the text has found its place after all.
+    func returnDisplaced(ifStill text: String) {
+        if let d = displaced, NSPasteboard.general.string(forType: .string) == text { Self.restore(d, to: .general) }
+        displaced = nil
+    }
+
     typealias Saved = [[NSPasteboard.PasteboardType: Data]]
 
     static func save(_ pb: NSPasteboard) -> Saved {
@@ -104,7 +113,12 @@ final class Inserter: NSObject, NSPasteboardItemDataProvider {
         Self.press(Self.keyCode(for: "v"), flags: .maskCommand)
         for _ in 0..<75 where !requested { try? await Task.sleep(nanoseconds: 20_000_000) }
         guard requested else {
-            if pb.changeCount == mine { pb.clearContents(); pb.setString(text, forType: .string) }
+            if pb.changeCount == mine {
+                // A second miss must not replace the user's clipboard with our own text.
+                if displaced == nil { displaced = saved }
+                pb.clearContents()
+                pb.setString(text, forType: .string)
+            }
             return false
         }
         // Apps read the clipboard more than once, rich text especially. Hand it back once reads go quiet.
@@ -124,6 +138,15 @@ final class Inserter: NSObject, NSPasteboardItemDataProvider {
         let s = pb.string(forType: .string) ?? ""
         Self.restore(saved, to: pb)
         return s
+    }
+
+    /// Deletes backwards from the cursor. Works everywhere typing does, terminals included.
+    func deleteBack(_ n: Int) async {
+        for i in 0..<n {
+            Self.press(CGKeyCode(kVK_Delete), flags: [])
+            if i % 20 == 19 { try? await Task.sleep(nanoseconds: 4_000_000) }
+        }
+        try? await Task.sleep(nanoseconds: 60_000_000)
     }
 
     func pressReturn() { Self.press(CGKeyCode(kVK_Return), flags: []) }

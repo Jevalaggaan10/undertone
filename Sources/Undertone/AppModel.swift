@@ -32,7 +32,31 @@ final class AppModel: ObservableObject {
 
     var isReady: Bool { modelState == .ready }
 
+    @Published var isSealed = false
+    /// A choice was made that needs the network, which a sealed app no longer has.
+    @Published var needsRestart = false
+
+    /// Cuts off the network as soon as nothing is left to download.
+    private func sealIfDone() {
+        guard settings.seal, !isSealed, isReady, cleanupState == .ready || settings.cleanup != .smart, settings.rewriter != .custom else { return }
+        isSealed = Seal.engage(ollama: settings.rewriter == .ollama)
+    }
+
+    /// Opens a fresh copy, which can go online until its models are complete.
+    func restart() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // The path is an argument, never part of the script.
+        p.arguments = ["-c", "sleep 1.5; /usr/bin/open \"$1\"", "sh", Bundle.main.bundlePath]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
+
     func loadModel() {
+        if Seal.isOn, !SpeechEngine.isInstalled(settings.model) {
+            needsRestart = true
+            return
+        }
         modelState = .loading(0)
         let model = settings.model, words = lexicon.words
         Task {
@@ -41,7 +65,7 @@ final class AppModel: ObservableObject {
                     Task { @MainActor in if case .loading = self.modelState { self.modelState = .loading(p) } }
                 }
                 await engine.setVocabulary(words)
-                if settings.model == model { modelState = .ready }
+                if settings.model == model { modelState = .ready; sealIfDone() }
             } catch {
                 modelState = .failed(error.localizedDescription)
             }
@@ -52,12 +76,14 @@ final class AppModel: ObservableObject {
     /// Fetches the cleanup model if needed. Dictation works without it, with rules alone.
     func loadCleanup() {
         guard settings.cleanup == .smart else { return }
+        if Seal.isOn, !LocalModel.isInstalled { needsRestart = true; return }
         if !LocalModel.isInstalled { cleanupState = .loading(0) }
         Task {
             do {
                 try await LocalModel.install { p in Task { @MainActor in if case .loading = self.cleanupState { self.cleanupState = .loading(p) } } }
                 await LocalModel.shared.prepare()
                 cleanupState = .ready
+                sealIfDone()
             } catch { cleanupState = .failed(error.localizedDescription) }
         }
     }
@@ -80,7 +106,11 @@ final class AppModel: ObservableObject {
         onSettingsChange?(settings)
         if settings.cleanup == .smart, old.cleanup != .smart { loadCleanup() }
         if old.model != settings.model { loadModel() }
-        if old.rewriter != settings.rewriter { rewriter.warmUp() }
+        if old.rewriter != settings.rewriter {
+            rewriter.warmUp()
+            if isSealed, settings.rewriter != .apple { needsRestart = true }
+        }
+        if old.seal != settings.seal { if settings.seal { sealIfDone() } else if isSealed { needsRestart = true } }
         if old.audioDays != settings.audioDays { history.pruneAudio(days: settings.audioDays); refresh() }
     }
 
