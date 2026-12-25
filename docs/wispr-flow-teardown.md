@@ -77,6 +77,15 @@ Speech models:
 | Cohere Transcribe 2.0 Nano (default) | 4.14% | 4.70% | 128 ms and 156 ms |
 | Parakeet Ultra | 4.73% | 5.97% | 53 ms and 65 ms |
 
+Names, 60 of them read by six computer voices with American, English, Irish, Indian and German accents, 360 clips, version 0.3.1:
+
+| | Name spelled correctly |
+|---|---|
+| Not in the dictionary | 173 (48%) |
+| In the dictionary | 281 (78%) |
+
+The matching was adjusted on half of the names. On the other half it went from 102 to 145 of 180. With all 60 names saved, 9 of 898 real dictations changed, and each change looked like a name that had been misheard. Names that sound nothing like their spelling, such as Nguyen or Niamh, are still often missed.
+
 Formatting, starting from Wispr's own raw transcripts, share of words that differ from Wispr's final text:
 
 | | Half used to write the rules | Unseen half |

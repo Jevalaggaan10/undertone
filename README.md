@@ -25,7 +25,7 @@ Hold a key, speak, and clean text appears.
 - **Fast.** Text is ready about 160 ms after you let go.
 - **Clean.** Drops "um", follows "no wait, Friday", and formats numbers, lists and paragraphs.
 - **Checkable.** See every word it kept or left out, and click one to hear it.
-- **Fix it by voice.** Say "no, I said Qwen" and it corrects the text and learns the word.
+- **Learns names.** Say "no, I said Uni Saarland" and it corrects the text, then recognises the name by sound next time.
 - **Yours.** Dictionary, snippets and a writing style for each app.
 
 ## Undertone vs Wispr Flow

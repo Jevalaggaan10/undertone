@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import UndertoneCore
 
@@ -70,6 +71,40 @@ case "transcribe":
     try? await LocalModel.install()
     let t = try await engine.transcribe(SpeechEngine.loadAudio(URL(fileURLWithPath: args[1])))
     print(await Finisher(settings: AppSettings(), lexicon: Lexicon()).finish(t.text, category: .other).text)
+case "names":
+    // names <names.txt> <folder of <line number>-<anything>.wav> [texts.json]: how often a dictionary name comes out
+    // right, without and with the dictionary, and which of the given texts the dictionary changes by mistake.
+    let names = try String(contentsOfFile: args[1], encoding: .utf8).split(separator: "\n").map(String.init)
+    let real: @MainActor @Sendable (String) -> Bool = { NSSpellChecker.shared.checkSpelling(of: $0, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound }
+    var lexicon = Lexicon(); names.forEach { lexicon.add(word: $0) }
+    var plainSettings = AppSettings(); plainSettings.cleanup = .rules
+    let without = Finisher(settings: plainSettings, lexicon: Lexicon(), isRealWord: real), with = Finisher(settings: plainSettings, lexicon: lexicon, isRealWord: real)
+    let engine = SpeechEngine()
+    try await engine.load(args.contains("--ultra") ? .ultra : .nano)
+    if args.contains("--ultra"), args.contains("--steer") { await engine.setVocabulary(names) }
+    var n = 0, before = 0, after = 0
+    for f in try FileManager.default.contentsOfDirectory(atPath: args[2]).filter({ $0.hasSuffix(".wav") }).sorted() {
+        guard let line = Int(f.prefix { $0.isNumber }), line < names.count else { continue }
+        let heard = try await engine.transcribe(SpeechEngine.loadAudio(URL(fileURLWithPath: args[2] + "/" + f))).text
+        let a = await without.finish(heard, category: .other).text, b = await with.finish(heard, category: .other).text
+        let okA = a.lowercased().contains(names[line].lowercased()), okB = b.contains(names[line])
+        n += 1; before += okA ? 1 : 0; after += okB ? 1 : 0
+        if !okB { print("  missed", names[line], "|", b) }
+    }
+    print("names right: \(before) of \(n) without the dictionary, \(after) with it")
+    if args.count > 3, args[3].hasSuffix(".json") {
+        let texts = try JSONDecoder().decode([String].self, from: Data(contentsOf: URL(fileURLWithPath: args[3])))
+        var changed = 0
+        for t in texts {
+            let a = await without.finish(t, category: .other).text, b = await with.finish(t, category: .other).text
+            guard a.lowercased() != b.lowercased() else { continue }
+            changed += 1
+            let x = a.split(separator: " "), y = b.split(separator: " ")
+            let from = zip(x, y).prefix { $0 == $1 }.count
+            print("  changed:", x.dropFirst(max(0, from - 1)).prefix(5).joined(separator: " "), "=>", y.dropFirst(max(0, from - 1)).prefix(5).joined(separator: " "))
+        }
+        print("texts changed: \(changed) of \(texts.count)")
+    }
 case "install":
     try await LocalModel.install { _ in }
     print("cleanup model:", LocalModel.path.path)

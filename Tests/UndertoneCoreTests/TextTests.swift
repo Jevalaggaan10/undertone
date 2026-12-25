@@ -173,6 +173,35 @@ final class TidierTests: XCTestCase {
         let b = await Spelling.fix("Ask about the quiet model.", words: ["Quilt"], isRealWord: real)
         XCTAssertEqual(b, "Ask about the quiet model.")
     }
+    func testNamesAreQuick() async {
+        let letters = "brqutonavelishkomdarwex", endings = ["a", "en", "ov", "is"]
+        var names: [String] = []
+        for i in 0..<60 { names.append(String(letters.dropFirst(i % 12).prefix(6 + i % 5)) + endings[i % 4]) }
+        let text = Array(repeating: "please send the report zabrooken", count: 6).joined(separator: " ")
+        let t0 = Date()
+        for _ in 0..<5 { _ = await Spelling.fix(text, words: names, isRealWord: { $0 != "zabrooken" }) }
+        // Generous, because tests run unoptimised.
+        XCTAssertLessThan(Date().timeIntervalSince(t0) / 5, 0.15)
+    }
+    func testNamesBySound() async {
+        let known: Set<String> = ["i", "study", "at", "am", "from", "so", "try", "island", "the", "land", "is", "united", "universal", "a", "we", "met", "in", "ask", "labs", "tail", "scale", "i'm", "Hawaii", "Zealand", "Finland", "pizza"]
+        func fix(_ s: String) async -> String {
+            await Spelling.fix(s, words: ["Uni Saarland", "Occam Labs", "Siobhan", "Tailscale", "Zalando", "Huawei"], isRealWord: { known.contains($0) })
+        }
+        // Heard by two speech models from one speaker who said "Uni Saarland" every time.
+        for (heard, wanted) in [
+            ("I study at Unizaland.", "I study at Uni Saarland."), ("Unizalan", "Uni Saarland"),
+            ("I am from Muniz Island, so try", "I am from Uni Saarland, so try"), ("Ask OCAM Labs.", "Ask Occam Labs."),
+            ("Try tail scale.", "Try Tailscale."), ("Unizaland's land", "Uni Saarland's land"),
+        ] {
+            let got = await fix(heard)
+            XCTAssertEqual(got, wanted)
+        }
+        for s in ["We met at Uni Saarland.", "the United Island", "a universal land", "I am from Zealand.", "We met in Finland.", "I'm a Zalando student.", "the Hawaii pizza", "Zalando's land"] {
+            let got = await fix(s)
+            XCTAssertEqual(got, s)
+        }
+    }
 }
 
 final class VoiceActivityTests: XCTestCase {

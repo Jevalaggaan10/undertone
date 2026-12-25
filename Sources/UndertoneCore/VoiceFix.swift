@@ -6,6 +6,8 @@ public enum VoiceFix {
         public var text: String
         /// A spelling worth remembering, when the fix was "I said …".
         public var learned: String?
+        /// What the speech model wrote instead.
+        public var misheard: String?
     }
 
     /// Returns nil unless the whole utterance is a correction that fits the last text.
@@ -14,14 +16,14 @@ public enum VoiceFix {
         guard !last.isEmpty, s.split(separator: " ").count <= 14 else { return nil }
         if match(s, #"^(?:scratch|undo|delete|remove) (?:that|it)(?: please)?$"#) != nil { return Change(text: "") }
         if let m = match(s, #"^(?:please )?(?:change|replace) (.+?) (?:to|with|by) (.+)$"#) {
-            return swap(m[1], for: m[2], in: last, atLeast: 0.8).map { Change(text: $0) }
+            return swap(m[1], for: m[2], in: last, atLeast: 0.8).map { Change(text: $0.text) }
         }
         if let m = match(s, #"^(?:no,? )?(?:not|it's not|it was not) (.+?),? (?:but|it's|i said|it was) (.+)$"#) {
-            return swap(m[1], for: m[2], in: last, atLeast: 0.8).map { Change(text: $0, learned: m[2]) }
+            return swap(m[1], for: m[2], in: last, atLeast: 0.8).map { Change(text: $0.text, learned: m[2], misheard: $0.heard) }
         }
         if let m = match(s, #"^(?:no,? |sorry,? )?i (?:said|meant) (.+)$"#) {
             // Nothing names the wrong word, so look for what sounds like the right one.
-            return swap(m[1], for: m[1], in: last, atLeast: 0.5).map { Change(text: $0, learned: m[1]) }
+            return swap(m[1], for: m[1], in: last, atLeast: 0.5).map { Change(text: $0.text, learned: m[1], misheard: $0.heard) }
         }
         return nil
     }
@@ -42,7 +44,7 @@ public enum VoiceFix {
     }
 
     /// Replaces the closest-sounding run of words. The latest one wins a tie.
-    private static func swap(_ wrong: String, for right: String, in text: String, atLeast floor: Double) -> String? {
+    private static func swap(_ wrong: String, for right: String, in text: String, atLeast floor: Double) -> (text: String, heard: String)? {
         let parts = text.components(separatedBy: " ")
         let size = wrong.split(separator: " ").count
         func bare(_ s: String) -> String { CleanupGuard.tokens(s).joined() }
@@ -74,6 +76,7 @@ public enum VoiceFix {
         var new = right.trimmingCharacters(in: .whitespaces)
         let opens = b.at == 0 || ".!?".contains(parts[b.at - 1].last ?? " ")
         if opens { new = TextPipeline.capitaliseFirst(new) }
-        return (parts[..<b.at] + [head + new + tail] + parts[(b.at + b.n)...]).joined(separator: " ")
+        let heard = parts[b.at..<(b.at + b.n)].joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
+        return ((parts[..<b.at] + [head + new + tail] + parts[(b.at + b.n)...]).joined(separator: " "), heard)
     }
 }

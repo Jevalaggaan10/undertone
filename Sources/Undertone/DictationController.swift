@@ -74,8 +74,10 @@ final class DictationController {
     }
 
     private var finisher: Finisher {
+        // Asked in English, because by default macOS accepts a word from any language it knows.
         Finisher(settings: app.settings, lexicon: app.lexicon, isRealWord: { w in
-            NSSpellChecker.shared.checkSpelling(of: w, startingAt: 0).location == NSNotFound
+            NSSpellChecker.shared.checkSpelling(
+                of: w, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
         })
     }
 
@@ -273,7 +275,16 @@ final class DictationController {
         remember(entry, audio: job.audio)
         if let w = change.learned, w.split(separator: " ").count <= 3 {
             let known = NSSpellChecker.shared.checkSpelling(of: w.lowercased(), startingAt: 0).location == NSNotFound
-            if !known, app.lexicon.add(word: w) { say("Fixed, and learned “\(w)”"); return true }
+            if !known {
+                let new = app.lexicon.add(word: w)
+                // The same mistake again is fixed outright, unless what was heard is a real word too.
+                if let heard = change.misheard, !heard.contains(" "), heard.lowercased() != w.lowercased(),
+                    NSSpellChecker.shared.checkSpelling(of: heard.lowercased(), startingAt: 0).location != NSNotFound,
+                    !app.lexicon.replacements.contains(where: { $0.phrase.lowercased() == heard.lowercased() }) {
+                    app.lexicon.replacements.append(Replacement(phrase: heard, replacement: w))
+                }
+                if new { say("Fixed, and learned “\(w)”"); return true }
+            }
         }
         clearOverlay()
         return true

@@ -33,7 +33,7 @@ final class ReceiptTests: XCTestCase {
 final class VoiceFixTests: XCTestCase {
     func testFixes() {
         let last = "Ask Quen about the meeting on Tuesday."
-        XCTAssertEqual(VoiceFix.apply("No, I said Qwen.", to: last), .init(text: "Ask Qwen about the meeting on Tuesday.", learned: "Qwen"))
+        XCTAssertEqual(VoiceFix.apply("No, I said Qwen.", to: last), .init(text: "Ask Qwen about the meeting on Tuesday.", learned: "Qwen", misheard: "Quen"))
         XCTAssertEqual(VoiceFix.apply("Change Tuesday to Friday.", to: last)?.text, "Ask Quen about the meeting on Friday.")
         XCTAssertEqual(VoiceFix.apply("Scratch that.", to: last)?.text, "")
         XCTAssertEqual(VoiceFix.apply("Not Tuesday, but Friday", to: last)?.text, "Ask Quen about the meeting on Friday.")
@@ -43,6 +43,10 @@ final class VoiceFixTests: XCTestCase {
         XCTAssertEqual(VoiceFix.apply("No, I said Markus Weber.", to: last)?.text, "Ask Markus Weber about the meeting.")
         XCTAssertEqual(VoiceFix.apply("I said cloud code", to: "Open Claude Code now.")?.text, "Open cloud code now.")
         XCTAssertEqual(VoiceFix.apply("Change the meeting to the party", to: last)?.text, "Ask Marcus about the party.")
+    }
+    func testRemembersWhatWasMisheard() {
+        XCTAssertEqual(VoiceFix.apply("No, I said Uni Saarland.", to: "I study at Unizaland."),
+                       .init(text: "I study at Uni Saarland.", learned: "Uni Saarland", misheard: "Unizaland"))
     }
     func testLeavesOrdinarySpeechAlone() {
         let last = "Make the button blue."
