@@ -21,8 +21,7 @@ for r in $(/usr/bin/otool -l "$APP/Contents/MacOS/Undertone" | awk '/ path .*Xco
   /usr/bin/install_name_tool -delete_rpath "$r" "$APP/Contents/MacOS/Undertone" 2>/dev/null
 done
 cp Resources/Info.plist "$APP/Contents/"
-cp LICENSE THIRD_PARTY.md "$APP/Contents/Resources/"
-cp -R Resources/Licences "$APP/Contents/Resources/"
+cp LICENSE Resources/ThirdPartyNotices.txt "$APP/Contents/Resources/"
 ICONS=$(mktemp -d)/AppIcon.iconset
 swift scripts/icon.swift "$ICONS"
 iconutil -c icns "$ICONS" -o "$APP/Contents/Resources/AppIcon.icns"

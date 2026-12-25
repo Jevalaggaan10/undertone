@@ -42,6 +42,9 @@ Learned from 898 before-and-after pairs in one user's own local history, and fro
 |---|---|---|
 | Price | Free up to a weekly limit, then $15 a month, or $12 paid yearly | Free, no limit |
 | Works offline | No. Saves the audio to retry | Yes |
+| Account | Required | None |
+| Source code | Closed | Open, MIT |
+| Security audits | SOC 2 Type II, ISO 27001 | None |
 | Hold to talk, hands-free, cancel | Yes | Yes |
 | Filler removal, self-correction, lists | Yes | Yes. Finds fewer of the lists nobody asked for |
 | Dictionary, snippets, learned words | Yes | Yes, with import |
@@ -65,7 +68,7 @@ Wait after releasing the key, 151 real dictations:
 | Undertone 0.2 | 160 ms | 336 ms | 786 ms |
 | Wispr Flow, as it logged itself for the same clips | 574 ms | 843 ms | 1275 ms |
 
-Undertone's figure leaves out stopping the microphone and pasting. Wispr's may include them. In all 151, live transcription kept the end of every dictation.
+Undertone's figure leaves out stopping the microphone and pasting. Wispr's may include them. In all 151, live transcription kept the end of every dictation. Which app is more accurate was not measured, because nobody has typed out what was really said in those recordings.
 
 Speech models:
 
@@ -90,3 +93,5 @@ Memory: 49 MB with the speech model, 261 MB with the cleanup model loaded, 143 M
 ## Other open source options
 
 [Handy](https://github.com/cjpais/Handy) (MIT) covers Windows and Linux. [VoiceInk](https://tryvoiceink.com) and [FluidVoice](https://github.com/altic-dev/FluidVoice) (both GPLv3) are mature Mac apps. OpenWhispr (MIT) is cross-platform. None of their code is used here. They were compared from public descriptions, not tested.
+
+Undertone is not affiliated with Wispr. Wispr Flow is their trademark. Its prices and features were checked on 25 December 2026.

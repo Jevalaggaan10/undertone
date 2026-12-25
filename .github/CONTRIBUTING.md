@@ -1,6 +1,6 @@
 # Contributing
 
-**Wrong formatting?** Add a line to [spec/behaviour.txt](spec/behaviour.txt): what you said, `=>`, what should have been typed. That is a complete contribution. The tests run every line, so it stays failing until someone fixes it. No Swift needed.
+**Wrong formatting?** Add a line to [spec/behaviour.txt](../spec/behaviour.txt): what you said, `=>`, what should have been typed. That is a complete contribution. The tests run every line, so it stays failing until someone fixes it. No Swift needed.
 
 ```bash
 swift run undertone-cli spec
