@@ -40,7 +40,7 @@ Hold a key, speak, and clean text appears.
 | Median wait | **160 ms** | 574 ms |
 | Source | **Open** | Closed |
 
-<sub>Waits are from the same 151 dictations. Ours leaves out pasting, theirs may not. [Method and full comparison](docs/wispr-flow-teardown.md#features-and-where-undertone-stands).</sub>
+<sub>Waits are from the same 151 dictations.</sub>
 
 ## Install
 
