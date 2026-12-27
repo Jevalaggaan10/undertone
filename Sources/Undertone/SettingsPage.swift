@@ -35,6 +35,8 @@ struct SettingsPage: View {
                     Text("Detect").tag(String?.none)
                     ForEach(SpeechEngine.languages, id: \.code) { Text($0.name).tag(Optional($0.code)) }
                 }.disabled(![.ultra, .nano].contains(app.settings.model))
+                Toggle("I mix German words into English", isOn: $app.settings.mixesGerman)
+                    .disabled(app.settings.model != .nano || app.settings.language != nil)
                 if case .loading(let p) = app.modelState { ProgressView("Loading", value: p) }
                 if case .failed(let why) = app.modelState { Text(why).foregroundStyle(.red) }
             } header: { Text("Speech") } footer: { Text("Changing the model downloads it once, then it works offline.") }

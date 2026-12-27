@@ -58,13 +58,14 @@ final class AppModel: ObservableObject {
             return
         }
         modelState = .loading(0)
-        let model = settings.model, words = lexicon.words
+        let model = settings.model, words = lexicon.words, german = settings.mixesGerman
         Task {
             do {
                 try await engine.load(model) { p in
                     Task { @MainActor in if case .loading = self.modelState { self.modelState = .loading(p) } }
                 }
                 await engine.setVocabulary(words)
+                await engine.setGerman(german, isRealWord: Self.isEnglishWord)
                 if settings.model == model { modelState = .ready; sealIfDone() }
             } catch {
                 modelState = .failed(error.localizedDescription)
@@ -106,12 +107,20 @@ final class AppModel: ObservableObject {
         onSettingsChange?(settings)
         if settings.cleanup == .smart, old.cleanup != .smart { loadCleanup() }
         if old.model != settings.model { loadModel() }
+        if old.mixesGerman != settings.mixesGerman {
+            let on = settings.mixesGerman
+            Task { await engine.setGerman(on, isRealWord: Self.isEnglishWord) }
+        }
         if old.rewriter != settings.rewriter {
             rewriter.warmUp()
             if isSealed, settings.rewriter != .apple { needsRestart = true }
         }
         if old.seal != settings.seal { if settings.seal { sealIfDone() } else if isSealed { needsRestart = true } }
         if old.audioDays != settings.audioDays { history.pruneAudio(days: settings.audioDays); refresh() }
+    }
+
+    static func isEnglishWord(_ w: String) -> Bool {
+        NSSpellChecker.shared.checkSpelling(of: w, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
     }
 
     private func lexiconChanged() {

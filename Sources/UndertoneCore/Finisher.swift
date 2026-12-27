@@ -49,7 +49,7 @@ public struct Finisher: Sendable {
         o.smartLists = settings.smartLists
         o.replacements = lexicon.allReplacements
         guard TextPipeline.isEnglish(said, setting: settings.language) else {
-            let text = await Spelling.fix(TextPipeline.tidy(said), words: lexicon.words, strict: true, isRealWord: isRealWord)
+            let text = await Spelling.fix(TextPipeline.isGerman(said, setting: settings.language) ? German.clean(said) : TextPipeline.tidy(said), words: lexicon.words, strict: true, isRealWord: isRealWord)
             r.text = TextPipeline.expandSnippets(TextPipeline.applyReplacements(text, o.replacements), lexicon.snippets)
             return r
         }

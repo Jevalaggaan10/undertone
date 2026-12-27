@@ -48,6 +48,8 @@ public enum SpeechError: LocalizedError {
 public final class PreviewSession: Sendable {
     let context = BatchWindowReuseContext(maximumEntries: 32)
     let cohere = CohereWindowReuseContext(maximumEntries: 32)
+    /// Only touched on the engine's own actor.
+    nonisolated(unsafe) var checked: MixedSpeech.Checked?
     public init() {}
 }
 
@@ -57,6 +59,9 @@ public actor SpeechEngine {
     private var cohere: (pipeline: CoherePipeline, models: CoherePipeline.LoadedModels)?
     public private(set) var model: SpeechModel?
     private var vocabulary: [String] = []
+    private var mixed: MixedSpeech?
+    private var german = false
+    private var isRealWord: (@MainActor @Sendable (String) -> Bool)?
 
     public init() {}
 
@@ -93,7 +98,15 @@ public actor SpeechEngine {
         await applyVocabulary()
     }
 
+    /// Listen for German words inside English speech. `isRealWord` says whether a word is English.
+    public func setGerman(_ on: Bool, isRealWord: (@MainActor @Sendable (String) -> Bool)?) async {
+        german = on
+        self.isRealWord = isRealWord
+        await applyVocabulary()
+    }
+
     private func applyVocabulary() async {
+        mixed = german ? cohere.map { MixedSpeech(vocabulary: $0.models.vocabulary, words: GermanWords.all + vocabulary.filter { $0.count >= 4 }, names: Set(vocabulary)) } : nil
         await manager?.setCustomVocabulary(vocabulary.map { CustomVocabularyTerm(text: $0) })
     }
 
@@ -103,6 +116,13 @@ public actor SpeechEngine {
         -> Transcript
     {
         let start = Date()
+        // One window of the model holds 35 seconds. Longer recordings only get here in one piece when someone
+        // never pauses, and then go without the check for German words.
+        if let cohere, let mixed, let isRealWord, language == nil, samples.count < 35 * 16_000, samples.count > 8_000,
+            let text = try await transcribeMixed(samples, cohere.models, mixed, isRealWord, session)
+        {
+            return Transcript(text: text, confidence: 1, seconds: Date().timeIntervalSince(start))
+        }
         if let cohere {
             let r = try await cohere.pipeline.transcribeLong(
                 audio: samples, models: cohere.models,
@@ -117,6 +137,28 @@ public actor SpeechEngine {
             reuse: session?.context)
         return Transcript(
             text: result.text, confidence: result.confidence, seconds: Date().timeIntervalSince(start))
+    }
+
+    /// Nil when the normal path should do it: no words, or a recording too dense for one window.
+    private func transcribeMixed(
+        _ samples: [Float], _ models: CoherePipeline.LoadedModels, _ mixed: MixedSpeech,
+        _ isRealWord: @MainActor @Sendable (String) -> Bool, _ session: PreviewSession?
+    ) async throws -> String? {
+        let decoder = try ScoredDecoder(models: models, audio: samples), limit = models.cacheLength
+        let tokens = try MixedSpeech.greedy(decoder, prompt: models.model.promptSequence(language: nil), limit: limit)
+        guard !tokens.isEmpty, tokens.count + 10 < limit else { return nil }
+        let plain = MixedSpeech.text(tokens, models.vocabulary)
+        guard TextPipeline.isEnglish(plain, setting: nil) else { return plain }
+        func words(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init) }
+        let heard = Set(words(plain))
+        let real = await MainActor.run { heard.filter { isRealWord($0) } }
+        let found = try mixed.swaps(
+            in: tokens, decoder: decoder, prompt: models.model.promptSequence(language: .german), limit: limit,
+            isReal: { real.contains($0) }, after: session?.checked)
+        session?.checked = .init(tokens: tokens, swaps: found)
+        guard !found.isEmpty else { return plain }
+        let swaps = MixedSpeech.choose(found, of: plain.split(separator: " ").count, names: Set(vocabulary), isRealWord: { real.contains($0) })
+        return swaps.isEmpty ? plain : mixed.apply(swaps, to: tokens)
     }
 
     private static let nanoMarker = ".complete-with-word-times"

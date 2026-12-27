@@ -105,6 +105,25 @@ case "names":
         }
         print("texts changed: \(changed) of \(texts.count)")
     }
+case "hear":
+    // hear <folder of wavs> <out.json> <auto|en|de> [--mixed] [--finish] [--part n of]: what is written for each file.
+    let engine = SpeechEngine()
+    try await engine.load(args.contains("--ultra") ? .ultra : .nano)
+    let language = args[3] == "auto" ? nil : args[3]
+    let english: @MainActor @Sendable (String) -> Bool = { NSSpellChecker.shared.checkSpelling(of: $0, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound }
+    var lexicon = Lexicon(); lexicon.add(word: "Uni Saarland")
+    await engine.setVocabulary(lexicon.words)
+    if args.contains("--mixed") { await engine.setGerman(true, isRealWord: english) }
+    var hearSettings = AppSettings(); hearSettings.smartBudget = 20
+    let finisher = Finisher(settings: hearSettings, lexicon: lexicon, isRealWord: english)
+    let (part, parts) = args.firstIndex(of: "--part").map { (Int(args[$0 + 1])!, Int(args[$0 + 2])!) } ?? (0, 1)
+    var heard: [String: String] = [:], times: [Double] = []
+    for f in try FileManager.default.contentsOfDirectory(atPath: args[1]).filter({ $0.hasSuffix(".wav") }).sorted().enumerated().filter({ $0.offset % parts == part }).map(\.element) {
+        let t = try await engine.transcribe(SpeechEngine.loadAudio(URL(fileURLWithPath: args[1] + "/" + f)), language: language)
+        heard[f] = args.contains("--finish") ? await finisher.finish(t.text, category: .other).text : t.text; times.append(t.seconds * 1000)
+    }
+    try JSONEncoder().encode(heard).write(to: URL(fileURLWithPath: args[2]))
+    print(args[3], heard.count, "files", String(format: "p50=%.0fms p90=%.0fms", percentile(times, 0.5), percentile(times, 0.9)))
 case "install":
     try await LocalModel.install { _ in }
     print("cleanup model:", LocalModel.path.path)
@@ -212,9 +231,12 @@ case "live":
     struct Ref: Codable { let id: String; let asr: String; let duration: Double; let e2e: Double }
     let dir = URL(fileURLWithPath: args[1])
     let all = try JSONDecoder().decode([Ref].self, from: Data(contentsOf: dir.appendingPathComponent("refs.json")))
-    let nth = args.count > 2 ? Int(args[2])! : 1
+    let nth = args.count > 2 ? Int(args[2]) ?? 1 : 1
     let engine = SpeechEngine()
     try await engine.load(AppSettings().model)
+    if args.contains("--mixed") {
+        await engine.setGerman(true) { NSSpellChecker.shared.checkSpelling(of: $0, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound }
+    }
     _ = await LocalModel.shared.prepare()
     var waits: [Double] = [], theirs: [Double] = [], ready = 0, changed = 0, unheard = 0, cut = 0, gapLive = 0, gapFull = 0, total = 0
     for r in all.enumerated().filter({ $0.offset % nth == 0 }).map(\.element) {

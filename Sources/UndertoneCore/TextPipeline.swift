@@ -91,6 +91,13 @@ public enum TextPipeline {
         return r.dominantLanguage == .english || (r.languageHypotheses(withMaximum: 3)[.english] ?? 0) > 0.3
     }
 
+    static func isGerman(_ s: String, setting: String?) -> Bool {
+        if let setting { return setting == "de" }
+        let r = NLLanguageRecognizer()
+        r.processString(s)
+        return r.dominantLanguage == .german
+    }
+
     // MARK: Steps
 
     static func removeFillers(_ s: String) -> String {

@@ -26,6 +26,7 @@ Hold a key, speak, and clean text appears.
 - **Clean.** Drops "um", follows "no wait, Friday", and formats numbers, lists and paragraphs.
 - **Checkable.** See every word it kept or left out, and click one to hear it.
 - **Learns names.** Say "no, I said Uni Saarland" and it corrects the text, then recognises the name by sound next time.
+- **Speaks Denglisch.** Catches German words like Anmeldung or Krankenkasse inside English sentences.
 - **Yours.** Dictionary, snippets and a writing style for each app.
 
 ## Undertone vs Wispr Flow

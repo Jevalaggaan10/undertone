@@ -51,7 +51,7 @@ Learned from 898 before-and-after pairs in one user's own local history, and fro
 | Style per app | Yes | Yes |
 | Edit selected text by voice, saved transforms | Yes | Yes |
 | Live words while speaking | Not seen in the bundle or docs | Yes |
-| Languages | 100+ | 14, or 25 European with another model. Cleanup is English only |
+| Languages | 100+ | 14, or 25 European with another model. Cleanup is full in English, basic in German, none in others |
 | Meeting notes, calendar, teams, sync | Yes | No |
 | Windows, Linux, iPhone, iPad, Android | Yes | No, Mac only |
 
@@ -85,6 +85,16 @@ Names, 60 of them read by six computer voices with American, English, Irish, Ind
 | In the dictionary | 281 (78%) |
 
 The matching was adjusted on half of the names. On the other half it went from 102 to 145 of 180. With all 60 names saved, 9 of 898 real dictations changed, and each change looked like a name that had been misheard. Names that sound nothing like their spelling, such as Nguyen or Niamh, are still often missed.
+
+German words inside English sentences, 40 sentences in five computer voices, 200 clips, version 0.3.2. The rules were adjusted on half of the sentences. This is the other half:
+
+| | Before | With the German word check |
+|---|---|---|
+| One speaker switching between English and German pronunciation | 20 of 69 | 39 of 69 |
+| Indian English voice reading everything | 1 of 23 | 9 of 23 |
+| German voice reading everything | 20 of 23 | 21 of 23 |
+
+Only about 800 listed words and the user's dictionary are found this way; other German words come out no better than before. Of 260 real, almost purely English dictations, 2 changed: one name was corrected and one misheard word became a different wrong word. The check adds about 100 ms to the median wait (207 to 304 ms on 31 real dictations, on battery). It is on by default only when German is among the Mac's languages. Wispr Flow was not tested on these clips.
 
 Formatting, starting from Wispr's own raw transcripts, share of words that differ from Wispr's final text:
 

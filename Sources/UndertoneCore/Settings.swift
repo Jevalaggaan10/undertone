@@ -86,6 +86,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var hotkey: HotkeyChoice = .fn
     public var model: SpeechModel = .nano
     public var language: String? = nil
+    /// Listen for German words inside English sentences. On by default when the Mac is also set to German.
+    public var mixesGerman = Locale.preferredLanguages.contains { $0.hasPrefix("de") }
     public var cleanup: CleanupLevel = .smart
     public var rewriter: RewriterKind = .apple
     public var ollamaModel = ""
@@ -134,6 +136,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         hotkey = get(.hotkey, d.hotkey)
         model = get(.model, d.model)
         language = (try? c.decodeIfPresent(String.self, forKey: .language)) ?? nil
+        mixesGerman = get(.mixesGerman, d.mixesGerman)
         cleanup = get(.cleanup, d.cleanup)
         rewriter = get(.rewriter, d.rewriter)
         ollamaModel = get(.ollamaModel, d.ollamaModel)
