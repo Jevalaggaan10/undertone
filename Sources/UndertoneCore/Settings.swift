@@ -247,6 +247,15 @@ public struct Lexicon: Codable, Equatable, Sendable {
         return self != before
     }
 
+    /// Undoes `learn`. What `old` had for the same words comes back.
+    public mutating func takeBack(heard: String?, meant: String, to old: Lexicon) {
+        func same(_ a: String, _ b: String?) -> Bool { a.lowercased() == b?.lowercased() }
+        if !old.words.contains(where: { same($0, meant) }) { words.removeAll { same($0, meant) } }
+        mixups.removeAll { same($0.phrase, heard) && same($0.replacement, meant) }
+        mixups += old.mixups.filter { o in same(o.phrase, heard) && !mixups.contains { same($0.phrase, heard) } }
+        if !old.replacements.contains(where: { same($0.phrase, heard) }) { replacements.removeAll { same($0.phrase, heard) && same($0.replacement, meant) } }
+    }
+
     @discardableResult
     public mutating func add(word: String) -> Bool {
         let w = word.trimmingCharacters(in: .whitespacesAndNewlines)

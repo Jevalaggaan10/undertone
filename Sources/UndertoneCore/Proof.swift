@@ -1,12 +1,10 @@
 import Foundation
 
-/// Tries a correction on recordings made earlier before it is kept.
+/// Tries a correction on recordings made earlier.
 ///
-/// Learning one word must not cost another. So the last recordings are transcribed again, as Undertone is now and
+/// Learning one word must not cost another. So once a word is learned, the last recordings are transcribed again, as Undertone is now and
 /// as it would be with the new word, and wherever the two differ the difference has to be that word.
 public struct Proof: Sendable, Equatable {
-    /// See `Mixup.sound`.
-    public var sound: Double?
     public var replayed = 0
     /// Recordings that would have come out differently.
     public var changed = 0
@@ -19,15 +17,13 @@ public struct Proof: Sendable, Equatable {
         public init(audio: URL, category: AppCategory) { self.audio = audio; self.category = category }
     }
 
-    /// `clip` is the recording that was corrected. `pause` is called before every recording and returns once nobody is dictating.
+    /// `old` is the dictionary from before the correction. `pause` is called before every recording and returns once nobody is dictating.
     public static func run(
-        heard: String?, meant: String, old: Lexicon, clip: [Float], recordings: [Recording], settings: AppSettings, engine: SpeechEngine,
+        heard: String?, meant: String, sound: Double?, old: Lexicon, recordings: [Recording], settings: AppSettings, engine: SpeechEngine,
         isEnglish: @MainActor @Sendable (String) -> Bool, pause: @Sendable () async -> Void
     ) async -> Proof {
         var proof = Proof()
-        await pause()
-        if let heard { proof.sound = (try? await engine.leaning(clip, heard: heard, meant: meant)) ?? nil }
-        let sound = proof.sound, new = await MainActor.run { () -> Lexicon in
+        let new = await MainActor.run { () -> Lexicon in
             var l = old
             _ = l.learn(heard: heard, meant: meant, sound: sound, isEnglish: isEnglish)
             return l
