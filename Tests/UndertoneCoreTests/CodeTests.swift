@@ -87,6 +87,41 @@ final class CodeTests: XCTestCase {
         XCTAssertFalse(l.mixups.contains { $0.phrase == "then" }, "taken back")
     }
 
+    func testLearnsAsSoonAsTypingStops() {
+        let said = "You could call the ether function again here.", fixed = "You could call the iter function again here."
+        let ether = WordLearner.Fix(heard: "ether", corrected: "iter")
+        var w = EditWatch(inserted: said)
+        for step in ["ether", "eth", "", "i", "it"] { XCTAssertEqual(w.see(said.replacingOccurrences(of: "ether", with: step)), []) }
+        XCTAssertEqual((0..<4).flatMap { _ in w.see(fixed) }, [.learn(ether)], "two seconds of quiet are enough")
+        XCTAssertEqual((0..<9).flatMap { _ in w.see(fixed) }, [], "only once")
+        XCTAssertEqual(w.finish(), [])
+        // Sent right after the correction, before the field was quiet.
+        var quick = EditWatch(inserted: said)
+        XCTAssertEqual(quick.see(said) + quick.see(fixed), [])
+        XCTAssertEqual(quick.finish(), [.learn(ether)])
+    }
+
+    func testFollowsAChangedCorrection() {
+        let said = "You could call the ether function again here."
+        func text(_ w: String) -> String { said.replacingOccurrences(of: "ether", with: w) }
+        var w = EditWatch(inserted: said)
+        XCTAssertEqual((0..<4).flatMap { _ in w.see(text("other")) }, [.learn(.init(heard: "ether", corrected: "other"))])
+        XCTAssertEqual((0..<4).flatMap { _ in w.see(text("iter")) }, [.forget(.init(heard: "ether", corrected: "other")), .learn(.init(heard: "ether", corrected: "iter"))])
+        XCTAssertEqual((0..<4).flatMap { _ in w.see("Something else that is typed after sending it") }, [], "sending is not taking back")
+        XCTAssertEqual((0..<4).flatMap { _ in w.see(said) }, [.forget(.init(heard: "ether", corrected: "iter"))])
+    }
+
+    func testTakesBackOnlyWhatWasLearned() {
+        var l = Lexicon(); l.add(word: "Qwen")
+        let old = l
+        _ = l.learn(heard: "ether", meant: "iter", isEnglish: isEnglish)
+        l.takeBack(heard: "ether", meant: "iter", to: old)
+        XCTAssertEqual(l, old)
+        _ = l.learn(heard: "Quen", meant: "Qwen", isEnglish: isEnglish)
+        l.takeBack(heard: "Quen", meant: "Qwen", to: old)
+        XCTAssertEqual(l, old, "the word was there before")
+    }
+
     func testCorrectionsOfSeveralWords() {
         XCTAssertEqual(WordLearner.fixes(inserted: "Then run cube control to list them", field: "Then run kubectl to list them"), [.init(heard: "cube control", corrected: "kubectl")])
         XCTAssertEqual(WordLearner.fixes(inserted: "a function like ether that applies it", field: "a function like iter that applies it"), [.init(heard: "ether", corrected: "iter")])

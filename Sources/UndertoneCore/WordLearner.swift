@@ -131,3 +131,41 @@ public enum WordLearner {
         return 1 - Double(row[y.count]) / Double(max(x.count, y.count))
     }
 }
+
+/// Follows a text field after a dictation and says when a correction is finished.
+public struct EditWatch {
+    public enum Event: Equatable, Sendable {
+        case learn(WordLearner.Fix)
+        /// A correction that was itself corrected.
+        case forget(WordLearner.Fix)
+    }
+
+    private let inserted: String
+    private var last: String?
+    private var still = 0
+    private var known: [WordLearner.Fix] = []
+    /// So many equal looks in a row mean that nobody is typing.
+    static let calm = 3
+
+    public init(inserted: String) { self.inserted = inserted }
+
+    /// Call with the text of the field at regular intervals.
+    public mutating func see(_ field: String) -> [Event] {
+        still = field == last ? still + 1 : 0
+        last = field
+        return still == Self.calm ? settle() : []
+    }
+
+    /// Call when the field can no longer be watched, for example because the text was sent.
+    public mutating func finish() -> [Event] { settle() }
+
+    private mutating func settle() -> [Event] {
+        guard let last else { return [] }
+        let now = WordLearner.fixes(inserted: inserted, field: last)
+        // An empty list can also mean that the text was sent and something else is being typed.
+        let undone = known.filter { old in now.contains { $0.heard == old.heard && $0 != old } || now.isEmpty && last.contains(inserted) }
+        let new = now.filter { !known.contains($0) }
+        known = known.filter { !undone.contains($0) } + new
+        return undone.map(Event.forget) + new.map(Event.learn)
+    }
+}
