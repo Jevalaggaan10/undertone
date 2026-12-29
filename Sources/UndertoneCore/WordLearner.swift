@@ -11,7 +11,7 @@ public enum WordLearner {
     /// a few words for one ("cube control" for "kubectl"). Rewording, additions and deletions are ignored.
     public static func fixes(inserted: String, field: String) -> [Fix] {
         let a = words(inserted), all = words(field)
-        guard a.count >= 2, let b = bestWindow(a, in: all) else { return [] }
+        guard let b = closest(to: a, in: all) else { return [] }
         var found: [Fix] = []
         for (x, y) in joined(align(a, b)) {
             guard x != y else { continue }
@@ -60,30 +60,35 @@ public enum WordLearner {
             .map { $0.trimmingCharacters(in: .punctuationCharacters) }.filter { !$0.isEmpty }
     }
 
-    private static func bestWindow(_ a: [String], in all: [String]) -> [String]? {
-        guard !all.isEmpty else { return nil }
-        let n = a.count
-        if all.count <= n { return score(a, all) >= 0.5 ? all : nil }
-        // Long documents: the insertion is near the end or near the cursor, so cap the scan.
-        let pool = all.count > 4000 ? Array(all.suffix(4000)) : all
-        let target = Set(a.map { $0.lowercased() })
-        var best = 0, at = 0
-        var hits = pool.prefix(n).filter { target.contains($0.lowercased()) }.count
-        best = hits
-        if pool.count > n {
-            for i in n..<pool.count {
-                if target.contains(pool[i].lowercased()) { hits += 1 }
-                if target.contains(pool[i - n].lowercased()) { hits -= 1 }
-                if hits > best { best = hits; at = i - n + 1 }
+    /// The run of words in a field that `a` became. Nil if most of it is gone.
+    private static func closest(to a: [String], in all: [String]) -> [String]? {
+        // In a long document the text is near the end or near the cursor, so cap the scan.
+        let field = Array(all.suffix(4000)), n = a.count, m = field.count
+        guard n > 0, m > 0 else { return nil }
+        let x = a.map { $0.lowercased() }, y = field.map { $0.lowercased() }
+        // Which of two different words is meant only matters, and is only affordable, in a small field.
+        let isSmall = n * m <= 5_000
+        func change(_ i: Int, _ j: Int) -> Double { x[i] == y[j] ? 0 : isSmall ? 0.9 - 0.5 * similarity(x[i], y[j]) : 0.9 }
+        // Edit distance in which the words before and after the run cost nothing.
+        var cost = [Double](repeating: 0, count: m + 1), start = Array(0...m)
+        for i in 0..<n {
+            var diagonal = (cost[0], start[0])
+            cost[0] += 1
+            for j in 0..<m {
+                let up = (cost[j + 1], start[j + 1])
+                var best = (diagonal.0 + change(i, j), diagonal.1)
+                if up.0 + 1 < best.0 { best = (up.0 + 1, up.1) }
+                if cost[j] + 1 < best.0 { best = (cost[j] + 1, start[j]) }
+                (cost[j + 1], start[j + 1]) = best
+                diagonal = up
             }
         }
-        guard Double(best) >= Double(n) * 0.5 else { return nil }
-        return Array(pool[at..<min(pool.count, at + n)])
-    }
-
-    private static func score(_ a: [String], _ b: [String]) -> Double {
-        let s = Set(b.map { $0.lowercased() })
-        return Double(a.filter { s.contains($0.lowercased()) }.count) / Double(a.count)
+        // The latest one, if the same was said twice.
+        guard let least = cost.min(), let end = cost.lastIndex(of: least), start[end] < end else { return nil }
+        let run = Array(field[start[end]..<end]), words = Set(run.map { $0.lowercased() })
+        if Double(x.filter(words.contains).count) >= Double(n) * 0.5 { return run }
+        // Of a very short text the correction can be all there is.
+        return n <= 3 && run.count <= 3 && similarity(x.joined(), run.joined().lowercased()) >= 0.5 ? run : nil
     }
 
     /// Word alignment by edit distance. `nil` marks an insertion or deletion.
@@ -141,6 +146,8 @@ public struct EditWatch {
     }
 
     private let inserted: String
+    /// What stood before and after the text when it was first seen.
+    private var around: (before: String, after: String)?
     private var last: String?
     private var still = 0
     private var known: [WordLearner.Fix] = []
@@ -151,6 +158,9 @@ public struct EditWatch {
 
     /// Call with the text of the field at regular intervals.
     public mutating func see(_ field: String) -> [Event] {
+        if around == nil, let r = field.range(of: inserted.trimmingCharacters(in: .punctuationCharacters), options: [.caseInsensitive, .backwards]) {
+            around = (String(field[..<r.lowerBound]), String(field[r.upperBound...]))
+        }
         still = field == last ? still + 1 : 0
         last = field
         return still == Self.calm ? settle() : []
@@ -161,7 +171,12 @@ public struct EditWatch {
 
     private mutating func settle() -> [Event] {
         guard let last else { return [] }
-        let now = WordLearner.fixes(inserted: inserted, field: last)
+        var text = last
+        // Earlier dictations in the same field often share words with this one, so leave them out.
+        if let a = around, last.count >= a.before.count + a.after.count, last.hasPrefix(a.before), last.hasSuffix(a.after) {
+            text = String(last.dropFirst(a.before.count).dropLast(a.after.count))
+        }
+        let now = WordLearner.fixes(inserted: inserted, field: text)
         // An empty list can also mean that the text was sent and something else is being typed.
         let undone = known.filter { old in now.contains { $0.heard == old.heard && $0 != old } || now.isEmpty && last.contains(inserted) }
         let new = now.filter { !known.contains($0) }
