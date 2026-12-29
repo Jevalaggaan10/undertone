@@ -105,11 +105,20 @@ struct CodeSpeech {
     static func soundToll(leaning: Double, line: Double) -> Double { max(0, leaning - line - 3) }
 
     /// The sentence around a candidate, as heard and with the term in it.
-    static func versions(_ c: Candidate, in words: [String]) -> (String, String) {
+    ///
+    /// Where the same mistake was made twice, both are replaced. Otherwise the one left over makes the other look right.
+    static func versions(_ c: Candidate, among all: [Candidate] = [], in words: [String]) -> (old: String, new: String, count: Int) {
         let from = max(0, c.swap.first - 15), to = min(words.count, c.swap.last + 9)
-        let marks = String(words[c.swap.last].reversed().prefix { !$0.isLetter && !$0.isNumber }.reversed())
-        let new = words[from..<c.swap.first] + [c.swap.word + marks] + words[(c.swap.last + 1)..<to]
-        return (words[from..<to].joined(separator: " "), new.joined(separator: " "))
+        var new = Array(words[from..<to]), count = 0, free = to
+        let same = all.map(\.swap).filter { $0.word == c.swap.word && letters($0.heard) == letters(c.swap.heard) && $0.first >= from && $0.last < to } + [c.swap]
+        // From the end, so earlier positions stay valid.
+        for s in same.sorted(by: { $0.first > $1.first }) where s.last < free {
+            let marks = String(words[s.last].reversed().prefix { !$0.isLetter && !$0.isNumber }.reversed())
+            new.replaceSubrange((s.first - from)...(s.last - from), with: [s.word + marks])
+            free = s.first
+            count += 1
+        }
+        return (words[from..<to].joined(separator: " "), new.joined(separator: " "), count)
     }
 
     /// Ordinary words like "front end" are only joined where that makes the sentence likelier, and words mixed up

@@ -101,6 +101,39 @@ final class CodeTests: XCTestCase {
         XCTAssertEqual(quick.finish(), [.learn(ether)])
     }
 
+    /// What is learned when `inserted` went into a field after `before`, and was then changed to `fixed`.
+    private func learned(_ inserted: String, _ fixed: String, before: String = "", after: String = "") -> [EditWatch.Event] {
+        var w = EditWatch(inserted: inserted)
+        return w.see(before + inserted + after) + (0..<4).flatMap { _ in w.see(before + fixed + after) } + w.finish()
+    }
+
+    func testFindsTheRightSentenceAmongSimilarOnes() {
+        let earlier = "Save the vectors in Qdrant. Quadrant. "
+        XCTAssertEqual(learned("The vectors are the pi quadrant.", "The vectors are the pyqdrant.", before: earlier), [.learn(.init(heard: "pi quadrant", corrected: "pyqdrant"))])
+        XCTAssertEqual(learned("Save the vectors in quadrant.", "Save the vectors in Qdrant.", before: "Save the vectors in quadrant. ", after: " Save the vectors."), [.learn(.init(heard: "quadrant", corrected: "Qdrant"))])
+        // The field was not seen before the change.
+        XCTAssertEqual(WordLearner.fixes(inserted: "The vectors are the pi quadrant.", field: earlier + "The vectors are the pyqdrant."), [.init(heard: "pi quadrant", corrected: "pyqdrant")])
+    }
+
+    func testJudgesRepeatedMistakesTogether() {
+        let words = "It is the pi quadrant, pi quadrant.".components(separatedBy: " ")
+        let all = speech(mixups: [Mixup(phrase: "pi quadrant", replacement: "pyqdrant")]).matches(in: words, isReal: { _ in true }).found
+        XCTAssertEqual(all.count, 2)
+        for c in all {
+            let v = CodeSpeech.versions(c, among: all, in: words)
+            XCTAssertEqual(v.new, "It is the pyqdrant, pyqdrant."); XCTAssertEqual(v.count, 2)
+        }
+        XCTAssertEqual(CodeSpeech.versions(all[0], in: words).new, "It is the pyqdrant, pi quadrant.")
+    }
+
+    func testLearnsFromVeryShortDictations() {
+        XCTAssertEqual(learned("Quadrant.", "Qdrant."), [.learn(.init(heard: "Quadrant", corrected: "Qdrant"))])
+        XCTAssertEqual(learned("Pi quadrant.", "PyQdrant.", before: "Save it. "), [.learn(.init(heard: "Pi quadrant", corrected: "PyQdrant"))])
+        XCTAssertEqual(learned("Quadrant.", "Something else."), [], "a new thought")
+        XCTAssertEqual(learned("Quadrant.", "", before: "Save it. "), [], "deleted")
+        XCTAssertEqual(learned("Yes.", "Yes, and tell them that it is done."), [])
+    }
+
     func testFollowsAChangedCorrection() {
         let said = "You could call the ether function again here."
         func text(_ w: String) -> String { said.replacingOccurrences(of: "ether", with: w) }

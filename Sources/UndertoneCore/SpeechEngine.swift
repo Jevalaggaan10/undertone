@@ -199,13 +199,13 @@ public actor SpeechEngine {
             guard let line = c.line else { continue }
             all[i].toll += CodeSpeech.soundToll(leaning: try leaning(tokens, decoder, models, from: c.swap.first, to: c.swap.last, heard: c.swap.heard, meant: c.swap.word), line: line)
         }
-        let versions = all.map { CodeSpeech.versions($0, in: words) }
-        let texts = Array(Set(versions.flatMap { [$0.0, $0.1] }))
+        let versions = all.map { CodeSpeech.versions($0, among: Array(all), in: words) }
+        let texts = Array(Set(versions.flatMap { [$0.old, $0.new] }))
         guard let odds = await LocalModel.shared.likelihoods(texts, after: CodeSpeech.lead(Array(all), hints: hints)) else {
             return CodeSpeech.choose(all, judged: false)
         }
         let table = Dictionary(uniqueKeysWithValues: zip(texts, odds))
-        for (i, v) in versions.enumerated() { all[i].gain = table[v.1]! - table[v.0]! }
+        for (i, v) in versions.enumerated() { all[i].gain = (table[v.new]! - table[v.old]!) / Double(v.count) }
         return CodeSpeech.choose(all, judged: true)
     }
 
