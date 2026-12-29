@@ -13,8 +13,9 @@ enum Spelling {
         return w.hasSuffix("'s") || w.hasSuffix("’s") ? String(w.dropLast(2)) : w
     }
 
-    /// `strict` is for text whose real words cannot be told apart from misheard ones.
-    static func fix(_ s: String, words: [String], strict: Bool = false, isRealWord: (@MainActor @Sendable (String) -> Bool)?) async -> String {
+    /// `strict` is for text whose real words cannot be told apart from misheard ones. `decided` are words that were
+    /// already weighed against their sentence and left as they are.
+    static func fix(_ s: String, words: [String], decided: [String] = [], strict: Bool = false, isRealWord: (@MainActor @Sendable (String) -> Bool)?) async -> String {
         guard let isRealWord, !words.isEmpty else { return s }
         let names = words.map {
             Name(text: $0, letters: Array($0.lowercased().filter { !$0.isWhitespace }.utf8), sound: Sound.key($0), size: $0.split(separator: " ").count)
@@ -28,6 +29,9 @@ enum Spelling {
             for i in 0...(tokens.count - name.size) where bare[i..<(i + name.size)].joined(separator: " ").lowercased() == name.text.lowercased() {
                 settled.formUnion(i..<(i + name.size))
             }
+        }
+        for phrase in decided.map({ $0.lowercased().split(separator: " ").map(String.init) }) where !phrase.isEmpty && phrase.count <= tokens.count {
+            for i in 0...(tokens.count - phrase.count) where zip(bare[i...], phrase).allSatisfy({ $0.lowercased() == $1 }) { settled.formUnion(i..<(i + phrase.count)) }
         }
         var known: [String: Bool] = [:]
         func isReal(_ w: String) async -> Bool {

@@ -33,6 +33,19 @@ public enum CleanupLevel: String, Codable, CaseIterable, Sendable, Identifiable 
     }
 }
 
+/// Where to listen for programming words.
+public enum CodeScope: String, Codable, CaseIterable, Sendable, Identifiable {
+    case off, coding, everywhere
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .off: return "Never"
+        case .coding: return "In code editors and AI apps"
+        case .everywhere: return "Everywhere"
+        }
+    }
+}
+
 public enum RewriterKind: String, Codable, CaseIterable, Sendable, Identifiable {
     case apple, ollama, custom
     public var id: String { rawValue }
@@ -61,7 +74,8 @@ public enum AppCategory: String, Codable, CaseIterable, Sendable, Identifiable {
     public static func of(bundleID: String?) -> AppCategory {
         guard let id = bundleID?.lowercased() else { return .other }
         func has(_ parts: [String]) -> Bool { parts.contains { id.contains($0) } }
-        if has(["claude", "openai", "chatgpt", "t3tools", "perplexity", "cursor"]) { return .ai }
+        // Cursor's identifier does not contain its name.
+        if has(["claude", "openai", "chatgpt", "t3tools", "perplexity", "cursor", "todesktop.230313mzl4w4u92", "windsurf", "opencode"]) { return .ai }
         if has(["whatsapp", "slack", "discord", "mobilesms", "telegram", "signal", "teams"]) { return .messages }
         if has(["mail", "outlook", "superhuman", "spark"]) { return .email }
         if has(["vscode", "xcode", "jetbrains", "terminal", "iterm", "ghostty", "warp", "zed", "sublime"]) { return .code }
@@ -88,6 +102,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var language: String? = nil
     /// Listen for German words inside English sentences. On by default when the Mac is also set to German.
     public var mixesGerman = Locale.preferredLanguages.contains { $0.hasPrefix("de") }
+    public var codeWords: CodeScope = .coding
+    /// Listen for names in the code that is on screen while dictating into a code editor or an AI app.
+    public var screenNames = true
     public var cleanup: CleanupLevel = .smart
     public var rewriter: RewriterKind = .apple
     public var ollamaModel = ""
@@ -137,6 +154,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         model = get(.model, d.model)
         language = (try? c.decodeIfPresent(String.self, forKey: .language)) ?? nil
         mixesGerman = get(.mixesGerman, d.mixesGerman)
+        codeWords = get(.codeWords, d.codeWords)
+        screenNames = get(.screenNames, d.screenNames)
         cleanup = get(.cleanup, d.cleanup)
         rewriter = get(.rewriter, d.rewriter)
         ollamaModel = get(.ollamaModel, d.ollamaModel)
@@ -167,12 +186,66 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// Two words that were confused once.
+public struct Mixup: Codable, Hashable, Sendable, Identifiable {
+    public var id = UUID()
+    public var phrase: String
+    public var replacement: String
+    /// How far the recording leaned towards the wrong word when the right one was said, in log units. It is the
+    /// line for this word in this voice: "ether" said on purpose leans much further. See `SpeechEngine.leaning`.
+    public var sound: Double?
+    public init(phrase: String, replacement: String, sound: Double? = nil) {
+        self.phrase = phrase; self.replacement = replacement; self.sound = sound
+    }
+}
+
 public struct Lexicon: Codable, Equatable, Sendable {
     /// Words the speech model should prefer.
     public var words: [String] = []
     public var replacements: [Replacement] = []
     public var snippets: [Replacement] = []
+    /// Words heard wrongly before, with what was meant. Unlike a replacement, one is only used where the
+    /// meant word suits the sentence, because the heard one is a word too.
+    public var mixups: [Mixup] = []
     public init() {}
+
+    // Files from before a list existed do not have it.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        words = try c.decodeIfPresent([String].self, forKey: .words) ?? []
+        replacements = try c.decodeIfPresent([Replacement].self, forKey: .replacements) ?? []
+        snippets = try c.decodeIfPresent([Replacement].self, forKey: .snippets) ?? []
+        mixups = try c.decodeIfPresent([Mixup].self, forKey: .mixups) ?? []
+    }
+
+    /// Takes in a correction. Returns whether there was something new in it.
+    ///
+    /// An unusual word joins the dictionary. A mistake is only replaced outright from then on when what was heard
+    /// is not a word at all, like "Quen". "Ether" for "iter" is remembered as a mix-up.
+    public mutating func learn(heard: String?, meant: String, sound: Double? = nil, isEnglish: (String) -> Bool) -> Bool {
+        func ordinary(_ s: String) -> Bool { s.split(separator: " ").allSatisfy { isEnglish($0.lowercased()) } }
+        let before = self
+        let unusual = meant.dropFirst().contains(where: \.isUppercase) || !ordinary(meant) || CodeWords.contains(meant)
+        if unusual { add(word: meant) }
+        guard let heard, heard.lowercased() != meant.lowercased() else { return self != before }
+        // Taking a correction back forgets it.
+        if mixups.contains(where: { $0.phrase.lowercased() == meant.lowercased() && $0.replacement.lowercased() == heard.lowercased() }) {
+            mixups.removeAll { $0.phrase.lowercased() == meant.lowercased() }
+            return false
+        }
+        if !ordinary(heard) {
+            if unusual, !replacements.contains(where: { $0.phrase.lowercased() == heard.lowercased() }) {
+                replacements.append(Replacement(phrase: heard, replacement: meant))
+            }
+        } else if unusual || WordLearner.soundsLikeAMistake(heard, meant) {
+            // Corrected again, although the word was known: the line was too strict.
+            let known = mixups.filter { $0.phrase.lowercased() == heard.lowercased() && $0.replacement == meant }.compactMap(\.sound)
+            mixups.removeAll { $0.phrase.lowercased() == heard.lowercased() }
+            mixups.append(Mixup(phrase: heard, replacement: meant, sound: (known + [sound].compactMap { $0 }).max()))
+            if mixups.count > 200 { mixups.removeFirst() }
+        }
+        return self != before
+    }
 
     @discardableResult
     public mutating func add(word: String) -> Bool {

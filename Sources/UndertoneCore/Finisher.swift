@@ -60,7 +60,9 @@ public struct Finisher: Sendable {
             // The model can expose a new opener or doubled word; the rules are cheap to repeat.
             text = r.usedModel ? TextPipeline.prepare(better, options: o) : better
         }
-        text = await Spelling.fix(text, words: lexicon.words, isRealWord: isRealWord)
+        // The speech engine has weighed these already, see `CodeSpeech`.
+        let decided = settings.model == .nano && LocalModel.isInstalled ? lexicon.mixups.map(\.phrase) : []
+        text = await Spelling.fix(text, words: lexicon.words, decided: decided, isRealWord: isRealWord)
         text = TextPipeline.finish(text, options: o)
         text = TextPipeline.apply(style: settings.style(for: category), to: text, inMessages: category == .messages)
         r.text = TextPipeline.expandSnippets(text, lexicon.snippets)

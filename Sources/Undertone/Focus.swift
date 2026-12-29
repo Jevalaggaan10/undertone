@@ -33,7 +33,7 @@ struct Focus {
 
     static func value(of e: AXUIElement) -> String? { copy(e, kAXValueAttribute) }
 
-    private static func string(_ e: AXUIElement, _ r: CFRange) -> String? {
+    static func string(_ e: AXUIElement, _ r: CFRange) -> String? {
         guard r.length > 0 else { return "" }
         var range = r
         var out: CFTypeRef?
@@ -45,7 +45,7 @@ struct Focus {
         return whole.substring(with: NSRange(location: r.location, length: r.length))
     }
 
-    private static func copy<T>(_ e: AXUIElement, _ name: String) -> T? {
+    static func copy<T>(_ e: AXUIElement, _ name: String) -> T? {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success, let v else { return nil }
         if T.self == AXUIElement.self { return CFGetTypeID(v) == AXUIElementGetTypeID() ? (v as! T) : nil }

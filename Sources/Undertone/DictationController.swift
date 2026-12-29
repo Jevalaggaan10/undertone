@@ -33,8 +33,11 @@ final class DictationController {
     private var queue: Task<Void, Never>?
     private var draftTask: Task<Void, Never>?
     private var learnTask: Task<Void, Never>?
+    private var proofs: Task<Void, Never>?
     private var count = 0
-    private struct Inserted { var bundle: String; var text: String; var at = Date(); var rich = false }
+    private struct Inserted { var bundle: String; var text: String; var at = Date(); var rich = false; var source = Source() }
+    /// The recording a text came from.
+    private struct Source { var id = "", clip: [Float] = [] }
     private var lastInsert: Inserted?
     private var carried: (text: String, html: String?)?
     private var carryTimeout: Task<Void, Never>?
@@ -81,6 +84,15 @@ final class DictationController {
         })
     }
 
+    /// What to listen for. Names are read from the screen of `target`, while the first words are spoken.
+    private func hints(_ category: AppCategory, from target: NSRunningApplication? = nil) -> Task<Hints, Never> {
+        let settings = app.settings, lexicon = app.lexicon
+        let pid = settings.screenNames && settings.model == .nano && [.code, .ai].contains(category) ? target?.processIdentifier : nil
+        return Task.detached(priority: .userInitiated) {
+            Hints(settings: settings, lexicon: lexicon, category: category, names: pid.map { ScreenNames.read($0) } ?? [])
+        }
+    }
+
     // MARK: Recording
 
     private func begin(command: Bool) {
@@ -98,7 +110,10 @@ final class DictationController {
         learnTask?.cancel()
         stopCarrying()
         count += 1
-        let draft = LiveDraft(engine: app.engine, finisher: finisher, category: .of(bundleID: target?.bundleIdentifier))
+        let s = app.settings
+        if s.useCursorContext || s.learnWords || s.screenNames { ScreenNames.askToShare(target) }
+        let category = AppCategory.of(bundleID: target?.bundleIdentifier)
+        let draft = LiveDraft(engine: app.engine, finisher: finisher, category: category, hints: hints(category, from: target))
         let job = Job(number: count, target: target, draft: draft, isCommand: command)
         recording = job
         overlay.showArming(command: command, near: target)
@@ -241,11 +256,12 @@ final class DictationController {
         let landed = text.isEmpty ? true : await inserter.insert(text, html: rich)
         guard landed else { return carry(text, html: rich) }
         if done.pressReturn { inserter.pressReturn() }
-        lastInsert = done.pressReturn ? nil : Inserted(bundle: job.bundle, text: text, rich: rich != nil)
+        let source = Source(id: entry.id, clip: job.audio)
+        lastInsert = done.pressReturn ? nil : Inserted(bundle: job.bundle, text: text, rich: rich != nil, source: source)
         movedSinceInsert = false
         if app.settings.sounds, recording == nil { Sounds.done() }
         clearOverlay()
-        if app.settings.learnWords, recording == nil, let e = focus.element { watchForFixes(e, inserted: done.text) }
+        if app.settings.learnWords, recording == nil { watchForFixes(focus.element, inserted: done.text, in: job.bundle, source) }
     }
 
     // MARK: Fixing by voice
@@ -267,24 +283,14 @@ final class DictationController {
             say("Could not type the fix. It is copied")
             return true
         }
-        lastInsert = change.text.isEmpty ? nil : Inserted(bundle: job.bundle, text: change.text)
+        lastInsert = change.text.isEmpty ? nil : Inserted(bundle: job.bundle, text: change.text, source: last.source)
         movedSinceInsert = false
         entry.text = change.text
         entry.status = "fix"
         entry.latencyMs = Date().timeIntervalSince(job.released) * 1000
         remember(entry, audio: job.audio)
         if let w = change.learned, w.split(separator: " ").count <= 3 {
-            let known = NSSpellChecker.shared.checkSpelling(of: w.lowercased(), startingAt: 0).location == NSNotFound
-            if !known {
-                let new = app.lexicon.add(word: w)
-                // The same mistake again is fixed outright, unless what was heard is a real word too.
-                if let heard = change.misheard, !heard.contains(" "), heard.lowercased() != w.lowercased(),
-                    NSSpellChecker.shared.checkSpelling(of: heard.lowercased(), startingAt: 0).location != NSNotFound,
-                    !app.lexicon.replacements.contains(where: { $0.phrase.lowercased() == heard.lowercased() }) {
-                    app.lexicon.replacements.append(Replacement(phrase: heard, replacement: w))
-                }
-                if new { say("Fixed, and learned “\(w)”"); return true }
-            }
+            learn(heard: change.misheard, meant: w, from: last.source)
         }
         clearOverlay()
         return true
@@ -396,7 +402,7 @@ final class DictationController {
     func retry(_ d: Dictation) async {
         guard let name = d.audio, app.isReady,
             let s = try? SpeechEngine.loadAudio(Folders.audio.appendingPathComponent(name)),
-            let t = try? await app.engine.transcribe(s, language: app.settings.language)
+            let t = try? await app.engine.transcribe(s, language: app.settings.language, hints: await hints(.of(bundleID: d.bundleID)).value)
         else { return overlay.showMessage("Could not transcribe that recording") }
         var n = d
         n.raw = t.text
@@ -425,7 +431,7 @@ final class DictationController {
     /// Plays recorded audio through the same path as live speech, in real time. Used by the self-test.
     func simulate(_ samples: [Float]) async {
         let target = NSWorkspace.shared.frontmostApplication
-        let job = Job(number: 0, target: target, draft: LiveDraft(engine: app.engine, finisher: finisher, category: .other), isCommand: false)
+        let job = Job(number: 0, target: target, draft: LiveDraft(engine: app.engine, finisher: finisher, category: .other, hints: hints(.ai)), isCommand: false)
         var voice = VoiceActivity()
         for at in stride(from: 0, to: samples.count, by: 1_600) {
             let end = min(samples.count, at + 1_600), now = Date()
@@ -445,32 +451,54 @@ final class DictationController {
     // MARK: Learning
 
     /// Watches the field briefly for spelling fixes to the words just inserted.
-    private func watchForFixes(_ e: AXUIElement, inserted: String) {
+    private func watchForFixes(_ field: AXUIElement?, inserted: String, in bundle: String, _ source: Source) {
         learnTask = Task { [weak self] in
-            var last: String?
-            for _ in 0..<15 {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            var last: String?, field = field
+            for _ in 0..<40 {
+                try? await Task.sleep(nanoseconds: 750_000_000)
+                // An app that was only just asked to share its text needs a moment.
+                if field == nil, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle {
+                    let now = Focus.read()
+                    if now.isSecure { break }
+                    field = now.element
+                }
+                guard let e = field else { if Task.isCancelled { break } else { continue } }
                 guard let v = Focus.value(of: e), v.count < 60_000, !v.isEmpty else { break }
                 last = v
                 if Task.isCancelled { break }
             }
             guard let self, let last else { return }
-            for fix in WordLearner.fixes(inserted: inserted, field: last) { self.learn(fix) }
+            for fix in WordLearner.fixes(inserted: inserted, field: last) { self.learn(heard: fix.heard, meant: fix.corrected, from: source) }
         }
     }
 
-    private func learn(_ fix: WordLearner.Fix) {
-        func isRealWord(_ w: String) -> Bool {
-            NSSpellChecker.shared.checkSpelling(of: w, startingAt: 0).location == NSNotFound
+    /// Keeps a correction once it has been tried on earlier recordings. That happens whenever nobody is dictating.
+    private func learn(heard: String?, meant: String, from source: Source) {
+        let before = proofs
+        proofs = Task { [weak self] in
+            await before?.value
+            guard let self else { return }
+            var next = self.app.lexicon
+            let isNew = next.learn(heard: heard, meant: meant, isEnglish: AppModel.isEnglishWord)
+            // Nothing new, or a correction taken back.
+            guard isNew else { if next != self.app.lexicon { self.app.lexicon = next }; return }
+            let settings = self.app.settings
+            let recordings = settings.model != .nano ? [] : self.app.history.recent(limit: 60)
+                .filter { $0.audio != nil && $0.id != source.id && $0.seconds < 30 && $0.status == "done" }.prefix(25)
+                .map { Proof.Recording(audio: Folders.audio.appendingPathComponent($0.audio!), category: .of(bundleID: $0.bundleID)) }
+            let proof = await Proof.run(
+                heard: heard, meant: meant, old: self.app.lexicon, clip: source.clip, recordings: recordings, settings: settings, engine: self.app.engine,
+                isEnglish: AppModel.isEnglishWord
+            ) { [weak self] in
+                while await self?.isBusy == true { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+            }
+            guard proof.broken.isEmpty else { return self.tell("Did not keep “\(meant)”. It would change other words") }
+            if self.app.lexicon.learn(heard: heard, meant: meant, sound: proof.sound, isEnglish: AppModel.isEnglishWord) { self.tell("Learned “\(meant)”") }
         }
-        let unusual = fix.corrected.dropFirst().contains(where: \.isUppercase) || !isRealWord(fix.corrected.lowercased())
-        guard unusual, app.lexicon.add(word: fix.corrected) else { return }
-        // Swap automatically only when the misheard form is not itself a word.
-        if fix.heard.lowercased() != fix.corrected.lowercased(), !isRealWord(fix.heard.lowercased()) {
-            app.lexicon.replacements.append(Replacement(phrase: fix.heard, replacement: fix.corrected))
-        }
-        if recording == nil, finishing == 0 { overlay.showMessage("Learned “\(fix.corrected)”") }
     }
+
+    private var isBusy: Bool { recording != nil || finishing > 0 }
+    private func tell(_ text: String) { if !isBusy { overlay.showMessage(text) } }
 }
 
 enum Sounds {

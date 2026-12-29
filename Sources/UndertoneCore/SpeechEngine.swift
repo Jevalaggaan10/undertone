@@ -50,6 +50,7 @@ public final class PreviewSession: Sendable {
     let cohere = CohereWindowReuseContext(maximumEntries: 32)
     /// Only touched on the engine's own actor.
     nonisolated(unsafe) var checked: MixedSpeech.Checked?
+    nonisolated(unsafe) var checkedTerms: MixedSpeech.Checked?
     public init() {}
 }
 
@@ -62,6 +63,10 @@ public actor SpeechEngine {
     private var mixed: MixedSpeech?
     private var german = false
     private var isRealWord: (@MainActor @Sendable (String) -> Bool)?
+    private var pieces: [String: Int] = [:]
+    private var terms: (hints: Hints, speech: CodeSpeech)?
+    /// Answers of `isRealWord`, which is slow.
+    private var real: [String: Bool] = [:]
 
     public init() {}
 
@@ -86,6 +91,8 @@ public actor SpeechEngine {
             cohere = (CoherePipeline(), try await CoherePipeline.loadModels(
                 encoderDir: folder, decoderDir: folder, vocabDir: folder, model: .transcribe2Nano, wordTimestamps: false))
             manager = nil
+            pieces = MixedSpeech.ids(cohere!.models.vocabulary)
+            terms = nil
         }
         self.model = model
         await applyVocabulary()
@@ -106,20 +113,24 @@ public actor SpeechEngine {
     }
 
     private func applyVocabulary() async {
-        mixed = german ? cohere.map { MixedSpeech(vocabulary: $0.models.vocabulary, words: GermanWords.all + vocabulary.filter { $0.count >= 4 }, names: Set(vocabulary)) } : nil
+        mixed = german ? cohere.map { MixedSpeech(vocabulary: $0.models.vocabulary, words: GermanWords.all + vocabulary.filter { $0.count >= 4 }, names: Set(vocabulary), ids: pieces) } : nil
         await manager?.setCustomVocabulary(vocabulary.map { CustomVocabularyTerm(text: $0) })
     }
 
     /// Pass the same `session` for every preview and the final pass of one recording: audio already
     /// decoded for a preview is not decoded again, so long dictations finish as fast as short ones.
-    public func transcribe(_ samples: [Float], language: String? = nil, session: PreviewSession? = nil) async throws
+    /// `hints` are words to expect. Only the Cohere model can look for them.
+    public func transcribe(_ samples: [Float], language: String? = nil, session: PreviewSession? = nil, hints: Hints = Hints()) async throws
         -> Transcript
     {
         let start = Date()
         // One window of the model holds 35 seconds. Longer recordings only get here in one piece when someone
-        // never pauses, and then go without the check for German words.
-        if let cohere, let mixed, let isRealWord, language == nil, samples.count < 35 * 16_000, samples.count > 8_000,
-            let text = try await transcribeMixed(samples, cohere.models, mixed, isRealWord, session)
+        // never pauses, and then go without the check for German words and programming terms.
+        let german = language == nil ? mixed : nil, isEnglish = language == nil || language == "en"
+        // The check for German words looks for the dictionary as well.
+        let wanted = isEnglish && (german == nil || hints.isCode || !hints.mixups.isEmpty) ? hints : Hints()
+        if let cohere, isRealWord != nil, german != nil || !wanted.isEmpty, samples.count < 35 * 16_000, samples.count > 8_000,
+            let text = try await transcribeMixed(samples, cohere.models, german, wanted, language, session)
         {
             return Transcript(text: text, confidence: 1, seconds: Date().timeIntervalSince(start))
         }
@@ -141,24 +152,116 @@ public actor SpeechEngine {
 
     /// Nil when the normal path should do it: no words, or a recording too dense for one window.
     private func transcribeMixed(
-        _ samples: [Float], _ models: CoherePipeline.LoadedModels, _ mixed: MixedSpeech,
-        _ isRealWord: @MainActor @Sendable (String) -> Bool, _ session: PreviewSession?
+        _ samples: [Float], _ models: CoherePipeline.LoadedModels, _ mixed: MixedSpeech?, _ hints: Hints, _ language: String?,
+        _ session: PreviewSession?
     ) async throws -> String? {
         let decoder = try ScoredDecoder(models: models, audio: samples), limit = models.cacheLength
-        let tokens = try MixedSpeech.greedy(decoder, prompt: models.model.promptSequence(language: nil), limit: limit)
+        let tokens = try MixedSpeech.greedy(
+            decoder, prompt: models.model.promptSequence(language: language.flatMap { CohereAsrConfig.Language(rawValue: $0) }), limit: limit)
         guard !tokens.isEmpty, tokens.count + 10 < limit else { return nil }
         let plain = MixedSpeech.text(tokens, models.vocabulary)
-        guard TextPipeline.isEnglish(plain, setting: nil) else { return plain }
-        func words(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init) }
-        let heard = Set(words(plain))
-        let real = await MainActor.run { heard.filter { isRealWord($0) } }
-        let found = try mixed.swaps(
-            in: tokens, decoder: decoder, prompt: models.model.promptSequence(language: .german), limit: limit,
-            isReal: { real.contains($0) }, after: session?.checked)
-        session?.checked = .init(tokens: tokens, swaps: found)
-        guard !found.isEmpty else { return plain }
-        let swaps = MixedSpeech.choose(found, of: plain.split(separator: " ").count, names: Set(vocabulary), isRealWord: { real.contains($0) })
-        return swaps.isEmpty ? plain : mixed.apply(swaps, to: tokens)
+        guard TextPipeline.isEnglish(plain, setting: language) else { return plain }
+        let real = await realWords(plain.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init))
+        var swaps: [MixedSpeech.Swap] = []
+        if let mixed {
+            let found = try mixed.swaps(
+                in: tokens, decoder: decoder, prompt: models.model.promptSequence(language: .german), limit: limit,
+                isReal: { real.contains($0) }, after: session?.checked)
+            session?.checked = .init(tokens: tokens, swaps: found)
+            swaps = MixedSpeech.choose(found, of: plain.split(separator: " ").count, names: Set(vocabulary), isRealWord: { real.contains($0) })
+        }
+        if !hints.isEmpty {
+            let taken = Set(swaps.flatMap { $0.first...$0.last })
+            swaps += try await termSwaps(tokens, decoder, models, hints, real, session).filter { taken.isDisjoint(with: $0.first...$0.last) }
+        }
+        return swaps.isEmpty ? plain : MixedSpeech.apply(swaps, to: tokens, models.vocabulary)
+    }
+
+    /// Terms from `hints` that were heard as something else.
+    private func termSwaps(
+        _ tokens: [Int], _ decoder: ScoredDecoder, _ models: CoherePipeline.LoadedModels, _ hints: Hints, _ real: Set<String>, _ session: PreviewSession?
+    ) async throws -> [MixedSpeech.Swap] {
+        let speech: CodeSpeech
+        if let terms, terms.hints == hints { speech = terms.speech } else {
+            let known = await realWords(hints.terms.map(\.text) + hints.names + hints.mixups.map(\.replacement))
+            speech = CodeSpeech(hints: hints, vocabulary: models.vocabulary, ids: pieces, isReal: { known.contains($0) })
+            terms = (hints, speech)
+        }
+        let words = MixedSpeech.words(tokens, models.vocabulary), isReal = { (w: String) in real.contains(w) }
+        let direct = speech.matches(in: words, isReal: isReal)
+        let found = try speech.mixed.swaps(
+            in: tokens, decoder: decoder, prompt: models.model.promptSequence(language: .english), limit: models.cacheLength,
+            isReal: isReal, after: session?.checkedTerms)
+        session?.checkedTerms = .init(tokens: tokens, swaps: found)
+        var all = direct.found + speech.soundalikes(found, of: words.count, settled: direct.settled, isReal: isReal).sorted { $0.swap.cost < $1.swap.cost }.prefix(8)
+        guard hints.canJudge, !all.isEmpty else { return CodeSpeech.choose(all, judged: false) }
+        for (i, c) in all.enumerated() {
+            guard let line = c.line else { continue }
+            all[i].toll += CodeSpeech.soundToll(leaning: try leaning(tokens, decoder, models, from: c.swap.first, to: c.swap.last, heard: c.swap.heard, meant: c.swap.word), line: line)
+        }
+        let versions = all.map { CodeSpeech.versions($0, in: words) }
+        let texts = Array(Set(versions.flatMap { [$0.0, $0.1] }))
+        guard let odds = await LocalModel.shared.likelihoods(texts, after: CodeSpeech.lead(Array(all), hints: hints)) else {
+            return CodeSpeech.choose(all, judged: false)
+        }
+        let table = Dictionary(uniqueKeysWithValues: zip(texts, odds))
+        for (i, v) in versions.enumerated() { all[i].gain = table[v.1]! - table[v.0]! }
+        return CodeSpeech.choose(all, judged: true)
+    }
+
+    /// How far a recording leans towards `heard` over `meant`, where one of them was written. Nil if neither was, or
+    /// with a model that cannot tell.
+    public func leaning(_ samples: [Float], heard: String, meant: String) async throws -> Double? {
+        guard let models = cohere?.models, samples.count < 35 * 16_000, samples.count > 8_000 else { return nil }
+        let decoder = try ScoredDecoder(models: models, audio: samples)
+        let tokens = try MixedSpeech.greedy(decoder, prompt: models.model.promptSequence(language: nil), limit: models.cacheLength)
+        let words = MixedSpeech.words(tokens, models.vocabulary).map(CodeSpeech.letters)
+        for wanted in [heard, meant].map(CodeSpeech.letters) {
+            for n in 1...5 where n <= words.count && tokens.count + 24 < models.cacheLength {
+                for i in 0...(words.count - n) where words[i..<(i + n)].joined() == wanted {
+                    return try leaning(tokens, decoder, models, from: i, to: i + n - 1, heard: heard, meant: meant)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Reads the sentence to the decoder twice, with `heard` and with `meant` in place of the words `from` to `to`.
+    private func leaning(_ tokens: [Int], _ d: ScoredDecoder, _ models: CoherePipeline.LoadedModels, from: Int, to: Int, heard: String, meant: String) throws -> Double {
+        let prompt = try models.model.promptSequence(language: .english), end = CohereAsrConfig.SpecialTokens.eosToken
+        var starts = tokens.indices.filter { models.vocabulary[tokens[$0]]?.hasPrefix("▁") == true }
+        if starts.first != 0 { starts.insert(0, at: 0) }
+        guard to < starts.count else { return 0 }
+        let first = starts[from], next = to + 1 < starts.count ? starts[to + 1] : tokens.count
+        let marks = tokens[first..<next].reversed().prefix { t in models.vocabulary[t].map { p in !p.contains { $0.isLetter || $0.isNumber } } ?? false }.reversed()
+        // A few words after it are enough to notice what no longer fits.
+        let after = marks + tokens[next..<min(tokens.count, next + 8)] + (next + 8 >= tokens.count ? [end] : [])
+        func spelled(_ s: String) -> [Int] { MixedSpeech.pieces("▁" + s.replacingOccurrences(of: " ", with: "▁"), pieces) + after }
+        let old = spelled(heard), new = spelled(meant)
+        let before = prompt + tokens[..<first]
+        guard before.count + max(old.count, new.count) < models.cacheLength else { return 0 }
+        var odds: [Float] = []
+        for (i, t) in before.enumerated() { odds = try d.step(t, at: i) }
+        func fit(_ rest: [Int]) throws -> Double {
+            var lp = odds, sum = 0.0
+            for (i, t) in rest.enumerated() {
+                sum += Double(lp[t])
+                if i + 1 < rest.count { lp = try d.step(t, at: before.count + i) }
+            }
+            return sum
+        }
+        let fitOfOld = try fit(old)
+        return fitOfOld - (try fit(new))
+    }
+
+    private func realWords(_ words: [String]) async -> Set<String> {
+        guard let isRealWord else { return [] }
+        let new = Set(words).filter { real[$0] == nil }
+        if !new.isEmpty {
+            if real.count > 20_000 { real = [:] }
+            for (w, r) in await MainActor.run(body: { new.map { ($0, isRealWord($0)) } }) { real[w] = r }
+        }
+        return Set(words.filter { real[$0] == true })
     }
 
     private static let nanoMarker = ".complete-with-word-times"

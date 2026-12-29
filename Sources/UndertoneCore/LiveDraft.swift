@@ -14,6 +14,8 @@ public actor LiveDraft {
     private let finisher: Finisher
     private let category: AppCategory
     private let language: String?
+    /// Collected while the first words are spoken.
+    private let hints: Task<Hints, Never>?
     private let session = PreviewSession()
     /// Text and position that later audio can no longer change.
     private var settled = (text: "", sample: 0)
@@ -23,10 +25,11 @@ public actor LiveDraft {
     /// A pause this long is worth a draft.
     public static let pause = 0.2
 
-    public init(engine: SpeechEngine, finisher: Finisher, category: AppCategory) {
+    public init(engine: SpeechEngine, finisher: Finisher, category: AppCategory, hints: Task<Hints, Never>? = nil) {
         self.engine = engine
         self.finisher = finisher
         self.category = category
+        self.hints = hints
         language = finisher.settings.language
     }
 
@@ -40,7 +43,7 @@ public actor LiveDraft {
     public func preview(_ samples: [Float]) async -> String? {
         let from = min(settled.sample, samples.count)
         guard samples.count - from > 8_000 else { return settled.text }
-        guard let t = try? await engine.transcribe(Array(samples[from...]), language: language, session: session) else { return nil }
+        guard let t = try? await engine.transcribe(Array(samples[from...]), language: language, session: session, hints: await hints?.value ?? Hints()) else { return nil }
         let words = Self.join(settled.text, t.text)
         Task { [finisher] in await finisher.warm(words) }
         return words
@@ -54,7 +57,7 @@ public actor LiveDraft {
     private func start(_ samples: [Float], speechEnd: Int) -> Task<Output, Error> {
         let t = Task {
             let from = min(settled.sample, samples.count), before = settled.text
-            let heard = try await engine.transcribe(Array(samples[from...]), language: language, session: session).text
+            let heard = try await engine.transcribe(Array(samples[from...]), language: language, session: session, hints: await hints?.value ?? Hints()).text
             settle(heard, from: from, speechEnd: speechEnd)
             let raw = Self.join(before, heard)
             return Output(raw: raw, result: await finisher.finish(raw, category: category))

@@ -87,6 +87,9 @@ public actor LocalModel {
         // Each output row is 600 KB. The default would reserve 512 of them.
         cp.n_outputs_max = UInt32(Self.draftSize + 2)
         cp.no_perf = true
+        // A second line of memory for `likelihoods`, so that the prompt in the first one stays.
+        cp.n_seq_max = 2
+        cp.kv_unified = true
         guard let c = llama_init_from_model(m, cp) else { llama_model_free(m); return false }
         model = m
         context = c
@@ -198,6 +201,48 @@ public actor LocalModel {
             vDSP_maxvi(row, 1, &value, &index, n)
             return llama_token(index)
         }
+    }
+
+    // MARK: Judge
+
+    /// How likely the model finds each text as a continuation of `lead`, in log units. Nil without the model.
+    public func likelihoods(_ texts: [String], after lead: String) -> [Double]? {
+        guard prepare(), let context, var b = batch else { return nil }
+        let memory = llama_get_memory(context), n = Int(llama_vocab_n_tokens(llama_model_get_vocab(model)))
+        defer { llama_memory_seq_rm(memory, 1, -1, -1) }
+        let start = tokenize(lead, special: false)
+        var out: [Double] = [], v = [Float](repeating: 0, count: n)
+        for text in texts {
+            let t = start + tokenize(text, special: false)
+            guard t.count < 200, held.count + t.count < Int(Self.contextSize) else { return nil }
+            llama_memory_seq_rm(memory, 1, -1, -1)
+            var sum = 0.0, at = 0
+            while at < t.count - 1 {
+                // As many as there is room for in the output.
+                let end = min(t.count - 1, at + Self.draftSize)
+                b.n_tokens = Int32(end - at)
+                for i in at..<end {
+                    let k = i - at
+                    b.token[k] = t[i]; b.pos[k] = llama_pos(i); b.n_seq_id[k] = 1; b.seq_id[k]![0] = 1
+                    b.logits[k] = i + 1 >= start.count ? 1 : 0
+                }
+                guard llama_decode(context, b) == 0 else { return nil }
+                for i in at..<end where i + 1 >= start.count {
+                    guard let row = llama_get_logits_ith(context, Int32(i - at)) else { return nil }
+                    var top: Float = 0, count = Int32(n), total: Float = 0
+                    vDSP_maxv(row, 1, &top, vDSP_Length(n))
+                    var minus = -top
+                    vDSP_vsadd(row, 1, &minus, &v, 1, vDSP_Length(n))
+                    let own = v[Int(t[i + 1])]
+                    vvexpf(&v, v, &count)
+                    vDSP_sve(v, 1, &total, vDSP_Length(n))
+                    sum += Double(own - log(total))
+                }
+                at = end
+            }
+            out.append(sum)
+        }
+        return out
     }
 
     private func tokenize(_ s: String, special: Bool) -> [llama_token] {
