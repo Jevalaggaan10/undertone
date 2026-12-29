@@ -264,6 +264,15 @@ struct DictionaryPage: View {
                     row(Text("\(r.phrase)  →  \(r.replacement)")) { app.lexicon.replacements.removeAll { $0.id == r.id } }
                 }
             }
+            if !app.lexicon.mixups.isEmpty {
+                Section {
+                    ForEach(app.lexicon.mixups) { r in
+                        row(Text("\(r.phrase)  →  \(r.replacement)")) { app.lexicon.mixups.removeAll { $0.id == r.id } }
+                    }
+                } header: { Text("Mixed up before") } footer: {
+                    Text("Learned from your corrections. Used only where the second word suits the sentence.")
+                }
+            }
             if WisprImport.isAvailable {
                 Section {
                     HStack {

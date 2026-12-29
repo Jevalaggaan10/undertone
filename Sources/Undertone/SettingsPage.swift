@@ -37,9 +37,15 @@ struct SettingsPage: View {
                 }.disabled(![.ultra, .nano].contains(app.settings.model))
                 Toggle("I mix German words into English", isOn: $app.settings.mixesGerman)
                     .disabled(app.settings.model != .nano || app.settings.language != nil)
+                Group {
+                    Picker("Listen for programming words", selection: $app.settings.codeWords) { ForEach(CodeScope.allCases) { Text($0.title).tag($0) } }
+                    Toggle("Listen for names in the code on my screen", isOn: $app.settings.screenNames)
+                }.disabled(app.settings.model != .nano || ![nil, "en"].contains(app.settings.language))
                 if case .loading(let p) = app.modelState { ProgressView("Loading", value: p) }
                 if case .failed(let why) = app.modelState { Text(why).foregroundStyle(.red) }
-            } header: { Text("Speech") } footer: { Text("Changing the model downloads it once, then it works offline.") }
+            } header: { Text("Speech") } footer: {
+                Text("Changing the model downloads it once, then it works offline. Names are read when you dictate into a code editor or an AI app, and forgotten right after.")
+            }
             Section {
                 Picker("Cleanup", selection: $app.settings.cleanup) { ForEach(CleanupLevel.allCases) { Text($0.title).tag($0) } }
                 if case .loading(let p) = app.cleanupState, app.settings.cleanup == .smart { ProgressView("Downloading cleanup model", value: p) }

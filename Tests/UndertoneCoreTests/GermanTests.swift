@@ -50,8 +50,8 @@ final class GermanTests: XCTestCase {
     func testPutsWordsBackWithTheirMarks() {
         let m = MixedSpeech(vocabulary: [10: "▁The", 11: "▁clo", 12: "ser", 13: "▁is", 14: "▁here", 15: "."], words: [])
         let tokens = [10, 11, 12, 13, 14, 15]
-        XCTAssertEqual(m.apply([swap(1, 1, "closer", "Klausur", 1), swap(3, 3, "here.", "genau", 1)], to: tokens), "The Klausur is genau.")
-        XCTAssertEqual(m.apply([swap(0, 0, "The", "genau", 1)], to: tokens), "Genau closer is here.")
+        XCTAssertEqual(MixedSpeech.apply([swap(1, 1, "closer", "Klausur", 1), swap(3, 3, "here.", "genau", 1)], to: tokens, m.vocabulary), "The Klausur is genau.")
+        XCTAssertEqual(MixedSpeech.apply([swap(0, 0, "The", "genau", 1)], to: tokens, m.vocabulary), "Genau closer is here.")
     }
 
     func testTextJoinsBytes() {

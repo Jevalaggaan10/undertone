@@ -106,7 +106,8 @@ case "names":
         print("texts changed: \(changed) of \(texts.count)")
     }
 case "hear":
-    // hear <folder of wavs> <out.json> <auto|en|de> [--mixed] [--finish] [--part n of]: what is written for each file.
+    // hear <folder of wavs> <out.json> <auto|en|de> [--mixed] [--code] [--names file] [--finish] [--part n of]: what is written
+    // for each file. --names takes a file of code whose names are listened for.
     let engine = SpeechEngine()
     try await engine.load(args.contains("--ultra") ? .ultra : .nano)
     let language = args[3] == "auto" ? nil : args[3]
@@ -115,11 +116,14 @@ case "hear":
     await engine.setVocabulary(lexicon.words)
     if args.contains("--mixed") { await engine.setGerman(true, isRealWord: english) }
     var hearSettings = AppSettings(); hearSettings.smartBudget = 20
+    let code = try args.firstIndex(of: "--names").map { CodeNames.find(in: try String(contentsOfFile: args[$0 + 1], encoding: .utf8)) } ?? []
+    if !args.contains("--mixed") { await engine.setGerman(false, isRealWord: english) }
+    let hints = args.contains("--code") ? Hints(settings: hearSettings, lexicon: lexicon, category: .ai, names: code) : Hints()
     let finisher = Finisher(settings: hearSettings, lexicon: lexicon, isRealWord: english)
     let (part, parts) = args.firstIndex(of: "--part").map { (Int(args[$0 + 1])!, Int(args[$0 + 2])!) } ?? (0, 1)
     var heard: [String: String] = [:], times: [Double] = []
     for f in try FileManager.default.contentsOfDirectory(atPath: args[1]).filter({ $0.hasSuffix(".wav") }).sorted().enumerated().filter({ $0.offset % parts == part }).map(\.element) {
-        let t = try await engine.transcribe(SpeechEngine.loadAudio(URL(fileURLWithPath: args[1] + "/" + f)), language: language)
+        let t = try await engine.transcribe(SpeechEngine.loadAudio(URL(fileURLWithPath: args[1] + "/" + f)), language: language, hints: hints)
         heard[f] = args.contains("--finish") ? await finisher.finish(t.text, category: .other).text : t.text; times.append(t.seconds * 1000)
     }
     try JSONEncoder().encode(heard).write(to: URL(fileURLWithPath: args[2]))

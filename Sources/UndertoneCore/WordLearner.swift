@@ -7,14 +7,14 @@ public enum WordLearner {
         public let corrected: String
     }
 
-    /// Compares inserted text with the same field later. Only one-for-one word swaps that sound
-    /// alike count; rewording, additions and deletions are ignored.
+    /// Compares inserted text with the same field later. Only swaps that sound alike count, word for word or
+    /// a few words for one ("cube control" for "kubectl"). Rewording, additions and deletions are ignored.
     public static func fixes(inserted: String, field: String) -> [Fix] {
         let a = words(inserted), all = words(field)
         guard a.count >= 2, let b = bestWindow(a, in: all) else { return [] }
         var found: [Fix] = []
-        for (x, y) in align(a, b) {
-            guard let x, let y, x != y else { continue }
+        for (x, y) in joined(align(a, b)) {
+            guard x != y else { continue }
             guard y.count >= 3, y.contains(where: \.isLetter), !y.contains("@"), !y.contains("/") else { continue }
             let lx = x.lowercased(), ly = y.lowercased()
             if lx == ly {
@@ -27,6 +27,32 @@ public enum WordLearner {
         }
         // Many swaps at once means the sentence was rewritten.
         return found.count <= 2 ? found : []
+    }
+
+    /// Pairs of words, with neighbours put together where one side has more words than the other.
+    private static func joined(_ pairs: [(String?, String?)]) -> [(String, String)] {
+        func alike(_ x: String, _ y: String) -> Double {
+            func flat(_ s: String) -> String { s.lowercased().filter { !$0.isWhitespace } }
+            return similarity(flat(x), flat(y))
+        }
+        var out: [(String, String)] = []
+        for run in pairs.split(whereSeparator: { $0.0 == $0.1 }) {
+            let single = run.compactMap { p in p.0.flatMap { x in p.1.map { (x, $0) } } }
+            let x = run.compactMap(\.0), y = run.compactMap(\.1)
+            let phrase = (x.joined(separator: " "), y.joined(separator: " "))
+            if x.count != y.count, 1...3 ~= x.count, 1...3 ~= y.count, alike(phrase.0, phrase.1) > (single.map { alike($0.0, $0.1) }.max() ?? 0) {
+                out.append(phrase)
+            } else { out += single }
+        }
+        return out
+    }
+
+    /// Whether two ordinary words were mixed up by ear. "Files" for "file" or "walked" for "walk" is a change of mind.
+    static func soundsLikeAMistake(_ heard: String, _ meant: String) -> Bool {
+        let a = heard.lowercased(), b = meant.lowercased(), same = zip(a, b).prefix { $0 == $1 }.count
+        let endings: Set<String> = ["", "s", "es", "d", "ed", "r", "er", "ing", "ly", "n", "y", "'s"]
+        if same >= 2, endings.contains(String(a.dropFirst(same))), endings.contains(String(b.dropFirst(same))) { return false }
+        return Sound.similarity(Sound.key(a), Sound.key(b)) >= 0.6
     }
 
     static func words(_ s: String) -> [String] {

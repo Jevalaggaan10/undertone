@@ -106,6 +106,8 @@ struct MixedSpeech {
         var first: Int, last: Int, word: String, heard: String
         /// How much worse the new wording fits than the old one, in log units. Negative when it fits better.
         var cost: Float
+        /// Keep capitals as they are, even at the start of a sentence.
+        var asWritten = false
     }
 
     /// What an earlier pass over the start of the same recording found.
@@ -118,13 +120,34 @@ struct MixedSpeech {
     private let ids: [String: Int]
     private let targets: [[Character]]
     private let isPhrase: [Bool]
+    /// Room beyond the usual margins, for callers that have another way to tell right from wrong.
+    private let slack: Float, worst: Float
     /// Possible first pieces with the words they can begin.
     private let openings: [(id: Int, length: Int, words: [Int])]
 
-    init(vocabulary: [Int: String], words: [String], names: Set<String> = []) {
+    static func ids(_ vocabulary: [Int: String]) -> [String: Int] {
+        Dictionary(vocabulary.map { ($0.value, $0.key) }, uniquingKeysWith: min)
+    }
+
+    /// Text in the largest pieces there are.
+    static func pieces(_ text: String, _ ids: [String: Int]) -> [Int] {
+        let c = Array(text)
+        var at = 0, out: [Int] = []
+        while at < c.count {
+            guard let n = (1...min(16, c.count - at)).reversed().first(where: { ids[String(c[at..<(at + $0)])] != nil }) else { at += 1; continue }
+            out.append(ids[String(c[at..<(at + n)])]!)
+            at += n
+        }
+        return out
+    }
+
+    /// `worst` is how badly a word may fit at all.
+    init(vocabulary: [Int: String], words: [String], names: Set<String> = [], ids: [String: Int]? = nil, slack: Float = 0, worst: Float = -9) {
         self.vocabulary = vocabulary
         self.names = names
-        let ids = Dictionary(vocabulary.map { ($0.value, $0.key) }, uniquingKeysWith: min)
+        self.slack = slack
+        self.worst = worst
+        let ids = ids ?? Self.ids(vocabulary)
         self.ids = ids
         targets = Set(words).sorted().map { Array("▁" + $0.replacingOccurrences(of: " ", with: "▁")) }
         isPhrase = targets.map { $0.dropFirst().contains("▁") && !names.contains(String($0.dropFirst()).replacingOccurrences(of: "▁", with: " ")) }
@@ -169,15 +192,19 @@ struct MixedSpeech {
         return String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "▁", with: " ").trimmingCharacters(in: .whitespaces)
     }
 
-    /// The words of `tokens` with `swaps` put in.
-    func apply(_ swaps: [Swap], to tokens: [Int]) -> String {
+    static func words(_ tokens: [Int], _ vocabulary: [Int: String]) -> [String] {
         var words: [[Int]] = []
         for t in tokens { if words.isEmpty || vocabulary[t]?.hasPrefix("▁") == true { words.append([t]) } else { words[words.count - 1].append(t) } }
-        var out = words.map { Self.text($0, vocabulary) }
+        return words.map { text($0, vocabulary) }
+    }
+
+    /// The words of `tokens` with `swaps` put in.
+    static func apply(_ swaps: [Swap], to tokens: [Int], _ vocabulary: [Int: String]) -> String {
+        var out = words(tokens, vocabulary)
         for s in swaps.sorted(by: { $0.first > $1.first }) where s.last < out.count {
             let marks = String(out[s.last].reversed().prefix { !$0.isLetter && !$0.isNumber }.reversed())
             let opens = s.first == 0 || out[s.first - 1].last.map { ".!?".contains($0) } == true
-            out.replaceSubrange(s.first...s.last, with: [(opens ? TextPipeline.capitaliseFirst(s.word) : s.word) + marks])
+            out.replaceSubrange(s.first...s.last, with: [(opens && !s.asWritten ? TextPipeline.capitaliseFirst(s.word) : s.word) + marks])
         }
         return out.joined(separator: " ")
     }
@@ -201,8 +228,6 @@ struct MixedSpeech {
         return out
     }
 
-    /// How badly a word may fit at all.
-    static let worst: Float = -9
     /// How much worse than what was heard a word may fit. Real English words only give way to a close match,
     /// made-up ones like "unmelding" more easily. Whole phrases need the most.
     static func margin(replacingReal real: Bool, phrase: Bool) -> Float { phrase ? 2 : real ? 4 : 6 }
@@ -249,7 +274,7 @@ struct MixedSpeech {
             let allReal = real[w..<min(starts.count, w + 4)].allSatisfy { $0 }
             // Real words are only replaced two at a time, see `choose`, or three by a phrase.
             func least(_ words: Int) -> Float { fit[starts[w]..<min(fit.count, range(min(starts.count - 1, w + words - 1)).upperBound + 2)].reduce(0, +) }
-            let floor = least(allReal ? 2 : 4) - Self.margin(replacingReal: allReal, phrase: false), phraseFloor = least(4) - Self.margin(replacingReal: allReal, phrase: true)
+            let floor = least(allReal ? 2 : 4) - Self.margin(replacingReal: allReal, phrase: false) - slack, phraseFloor = least(4) - Self.margin(replacingReal: allReal, phrase: true) - slack
             try spell(from: here, at: at, floor: floor, phraseFloor: phraseFloor, decoder: d) { word, score, after, used in
                 guard at + used + 4 < limit else { return }
                 var best: Swap?
@@ -261,7 +286,7 @@ struct MixedSpeech {
                     var old: Float = 0
                     for i in starts[w]..<(r.upperBound + next.count) { old += fit[i] }
                     var new = score + after[tail[0]]
-                    let most = Self.margin(replacingReal: real[w...last].allSatisfy { $0 }, phrase: word.contains(" ") && !names.contains(word))
+                    let most = Self.margin(replacingReal: real[w...last].allSatisfy { $0 }, phrase: word.contains(" ") && !names.contains(word)) + slack
                     guard old - new <= most else { continue }
                     for (k, t) in tail.dropLast().enumerated() { new += try d.step(t, at: at + used + k)[tail[k + 1]] }
                     if old - new <= most, best == nil || old - new < best!.cost {
@@ -281,7 +306,7 @@ struct MixedSpeech {
     /// took. At that moment the decoder's memory holds that word, so `each` can go on from there.
     private func spell(from first: [Float], at: Int, floor: Float, phraseFloor: Float, decoder d: ScoredDecoder, each: (String, Float, [Float], Int) throws -> Void) throws {
         // A group of words is worth following as long as one of them can still win.
-        func low(_ words: [Int]) -> Float { max(Self.worst, words.contains { !isPhrase[$0] } ? floor : phraseFloor) }
+        func low(_ words: [Int]) -> Float { max(worst, words.contains { !isPhrase[$0] } ? floor : phraseFloor) }
         func go(_ words: [Int], _ done: Int, _ score: Float, _ lp: [Float], _ used: Int) throws {
             for w in words where targets[w].count == done {
                 try each(String(targets[w].dropFirst()).replacingOccurrences(of: "▁", with: " "), score, lp, used)
