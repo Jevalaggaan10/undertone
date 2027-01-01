@@ -16,6 +16,14 @@ enum ScreenNames {
         AXUIElementSetAttributeValue(e, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }
 
+    /// Title of the front window and the file in it.
+    static func window(of pid: pid_t) -> (title: String, document: String) {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let window: AXUIElement = Focus.copy(app, kAXFocusedWindowAttribute) else { return ("", "") }
+        return (Focus.copy(window, kAXTitleAttribute) ?? "", Focus.copy(window, kAXDocumentAttribute) ?? "")
+    }
+
     /// Takes up to `seconds`, so not for the main thread.
     static func read(_ pid: pid_t, seconds: Double = 0.6) -> [String] {
         let app = AXUIElementCreateApplication(pid)

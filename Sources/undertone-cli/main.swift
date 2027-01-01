@@ -69,8 +69,13 @@ case "transcribe":
     let engine = SpeechEngine()
     try await engine.load(AppSettings().model)
     try? await LocalModel.install()
-    let t = try await engine.transcribe(SpeechEngine.loadAudio(URL(fileURLWithPath: args[1])))
-    print(await Finisher(settings: AppSettings(), lexicon: Lexicon()).finish(t.text, category: .other).text)
+    await engine.prepareGaps()
+    for f in args.dropFirst() {
+        let audio = try SpeechEngine.loadAudio(URL(fileURLWithPath: f)), t0 = Date()
+        var voice = VoiceActivity(); voice.add(audio)
+        let out = try await LiveDraft(engine: engine, finisher: Finisher(settings: AppSettings(), lexicon: Lexicon()), category: .other).final(audio, voice: voice)
+        print(out.result.text, args.count > 2 ? "[\(Int(Date().timeIntervalSince(t0) * 1000)) ms]" : "")
+    }
 case "names":
     // names <names.txt> <folder of <line number>-<anything>.wav> [texts.json]: how often a dictionary name comes out
     // right, without and with the dictionary, and which of the given texts the dictionary changes by mistake.
@@ -206,6 +211,10 @@ case "memory":
     print("with cleanup model:", footprint(), "MB")
     await LocalModel.shared.unload()
     print("after idle unload:", footprint(), "MB")
+case "math":
+    // One spoken line per input line.
+    var ms = AppSettings(); ms.cleanup = .rules; ms.language = "en"
+    while let line = readLine() { print(await Finisher(settings: ms, lexicon: Lexicon()).finish(line, category: .other).text) }
 case "numbers":
     while let line = readLine() { print(line, " => ", TextPipeline.clean(line)) }
 case "rules":

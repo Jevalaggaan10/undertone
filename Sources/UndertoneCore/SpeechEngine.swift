@@ -64,6 +64,8 @@ public actor SpeechEngine {
     private var german = false
     private var isRealWord: (@MainActor @Sendable (String) -> Bool)?
     private var pieces: [String: Int] = [:]
+    /// The same models with word times, loaded when a formula needs them.
+    private var timed: CoherePipeline.LoadedModels?
     private var terms: (hints: Hints, speech: CodeSpeech)?
     /// Answers of `isRealWord`, which is slow.
     private var real: [String: Bool] = [:]
@@ -95,6 +97,7 @@ public actor SpeechEngine {
             terms = nil
         }
         self.model = model
+        timed = nil
         await applyVocabulary()
         // The first prediction after a load is slow; spend it on silence.
         _ = try? await transcribe([Float](repeating: 0, count: 16_000 * 2))
@@ -292,6 +295,37 @@ public actor SpeechEngine {
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         let r = try await manager.transcribe(samples, decoderState: &state)
         return buildWordTimings(from: r.tokenTimings ?? []).map { SpokenWord(text: $0.word, start: $0.startTime, end: $0.endTime) }
+    }
+
+    /// Gets the models for `gaps` ready. The first time after an update macOS takes half a minute for this, so nothing waits for it.
+    public func prepareGaps() async {
+        guard cohere != nil, timed == nil else { return }
+        let folder = Self.nanoFolder
+        let loaded = await Task.detached(priority: .utility) {
+            try? await CoherePipeline.loadModels(encoderDir: folder, decoderDir: folder, vocabDir: folder, model: .transcribe2Nano, wordTimestamps: true)
+        }.value
+        guard cohere != nil else { return }
+        timed = loaded
+        _ = await gaps([Float](repeating: 0, count: 32_000), text: "")
+    }
+
+    /// The silence before each word of `text`, which was heard in `samples`. Nil with a model that has no word times.
+    public func gaps(_ samples: [Float], text: String, language: String? = nil) async -> [Double]? {
+        guard cohere != nil, let timed, let r = try? await CoherePipeline().transcribeLong(
+            audio: samples, models: timed, language: language.flatMap { CohereAsrConfig.Language(rawValue: $0) }, transcriptMode: .verbatim),
+            let times = r.wordTimings, !times.isEmpty
+        else { return nil }
+        return Self.gaps(of: text, times: times.map { ($0.word, $0.startTime, $0.endTime) })
+    }
+
+    /// `text` can differ a little from what was timed, because words from the dictionary have been put in.
+    static func gaps(of text: String, times: [(word: String, start: Double, end: Double)]) -> [Double] {
+        var out: [Double] = [], at = 0
+        for (said, timed) in WordLearner.align(text.split(whereSeparator: \.isWhitespace).map(String.init), times.map(\.word)) {
+            if said != nil { out.append(timed == nil || at == 0 ? 0 : max(0, times[at].start - times[at - 1].end)) }
+            if timed != nil { at += 1 }
+        }
+        return out
     }
 
     public static var languages: [(code: String, name: String)] {
