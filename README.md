@@ -27,6 +27,7 @@ Hold a key, speak, and clean text appears.
 - **Checkable.** See every word it kept or left out, and click one to hear it.
 - **Learns names.** Say "no, I said Uni Saarland" and it corrects the text, then recognises the name by sound next time.
 - **Knows code.** Writes `kubectl`, `useEffect` and `iter` instead of "cube control", "use effect" and "ether", and picks up names like `fetchUserProfile` from the code on your screen. They are read on your Mac and forgotten after each dictation.
+- **Writes maths.** "n plus 1 to the power of 2n" becomes (n + 1)²ⁿ, or LaTeX in Overleaf. Your pauses show where the brackets go. If a formula can be read two ways, your words stay as they are.
 - **Learns from corrections.** Fix a word after dictating and Undertone remembers it, together with how you say it. The next dictation already uses it. Then it is tried on your earlier recordings, and dropped if anything else would change.
 - **Speaks Denglisch.** Catches German words like Anmeldung or Krankenkasse inside English sentences.
 - **Yours.** Dictionary, snippets and a writing style for each app.

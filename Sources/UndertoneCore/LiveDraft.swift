@@ -19,12 +19,13 @@ public actor LiveDraft {
         public var hints: Hints
         /// Includes what was learned from the text before.
         public var lexicon: Lexicon
-        public init(hints: Hints, lexicon: Lexicon) { self.hints = hints; self.lexicon = lexicon }
+        public var mathStyle: MathStyle
+        public init(hints: Hints, lexicon: Lexicon, mathStyle: MathStyle = .pretty) { self.hints = hints; self.lexicon = lexicon; self.mathStyle = mathStyle }
     }
     private let preparation: Task<Preparation, Never>?
     private let session = PreviewSession()
     /// Text and position that later audio can no longer change.
-    private var settled = (text: "", sample: 0)
+    private var settled = (text: "", sample: 0, gaps: [Double]())
     private var previous: (text: String, speechEnd: Int)?
     private var latest: (speechEnd: Int, task: Task<Output, Error>)?
 
@@ -42,6 +43,7 @@ public actor LiveDraft {
     private func hints() async -> Hints {
         guard let p = await preparation?.value else { return Hints() }
         finisher.lexicon = p.lexicon
+        finisher.mathStyle = p.mathStyle
         return p.hints
     }
 
@@ -68,11 +70,13 @@ public actor LiveDraft {
 
     private func start(_ samples: [Float], speechEnd: Int) -> Task<Output, Error> {
         let t = Task {
-            let from = min(settled.sample, samples.count), before = settled.text
-            let heard = try await engine.transcribe(Array(samples[from...]), language: language, session: session, hints: await hints()).text
-            settle(heard, from: from, speechEnd: speechEnd)
-            let raw = Self.join(before, heard)
-            return Output(raw: raw, result: await finisher.finish(raw, category: category))
+            let from = min(settled.sample, samples.count), before = settled, part = Array(samples[from...])
+            let heard = try await engine.transcribe(part, language: language, session: session, hints: await hints()).text
+            var gaps = [Double](repeating: 0, count: heard.split(whereSeparator: \.isWhitespace).count)
+            if finisher.needsPauses(heard), let g = await engine.gaps(part, text: heard, language: language), g.count == gaps.count { gaps = g }
+            settle(heard, gaps, from: from, speechEnd: speechEnd)
+            let raw = Self.join(before.text, heard)
+            return Output(raw: raw, result: await finisher.finish(raw, gaps: before.gaps + gaps, category: category))
         }
         latest = (speechEnd, t)
         return t
@@ -80,13 +84,13 @@ public actor LiveDraft {
 
     /// If the last draft's sentences came out the same with more speech after them, full stop included,
     /// they are done. From then on only the audio after that pause is transcribed.
-    private func settle(_ heard: String, from: Int, speechEnd: Int) {
+    private func settle(_ heard: String, _ gaps: [Double], from: Int, speechEnd: Int) {
         guard from == settled.sample else { return }
         if let p = previous, p.speechEnd < speechEnd, p.text.count >= 40, let last = p.text.last, ".?!".contains(last),
             heard.count > p.text.count, heard.hasPrefix(p.text)
         {
             // Cut inside the pause, a little after the last sound.
-            settled = (Self.join(settled.text, p.text), p.speechEnd + 1_600)
+            settled = (Self.join(settled.text, p.text), p.speechEnd + 1_600, settled.gaps + gaps.prefix(p.text.split(whereSeparator: \.isWhitespace).count))
             previous = nil
         } else {
             previous = (heard, speechEnd)

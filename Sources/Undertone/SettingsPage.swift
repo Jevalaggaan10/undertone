@@ -48,6 +48,7 @@ struct SettingsPage: View {
             }
             Section {
                 Picker("Cleanup", selection: $app.settings.cleanup) { ForEach(CleanupLevel.allCases) { Text($0.title).tag($0) } }
+                Toggle("Write formulas I say as formulas", isOn: $app.settings.formulas).disabled(app.settings.cleanup == .verbatim)
                 if case .loading(let p) = app.cleanupState, app.settings.cleanup == .smart { ProgressView("Downloading cleanup model", value: p) }
                 if case .failed(let why) = app.cleanupState, app.settings.cleanup == .smart { Text(why).foregroundStyle(.red) }
             } header: { Text("Cleanup") } footer: {

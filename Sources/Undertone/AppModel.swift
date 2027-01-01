@@ -67,6 +67,7 @@ final class AppModel: ObservableObject {
                 await engine.setVocabulary(words)
                 await engine.setGerman(german, isRealWord: Self.isEnglishWord)
                 if settings.model == model { modelState = .ready; sealIfDone() }
+                if settings.formulas { Task { await engine.prepareGaps() } }
             } catch {
                 modelState = .failed(error.localizedDescription)
             }
@@ -111,6 +112,7 @@ final class AppModel: ObservableObject {
             let on = settings.mixesGerman
             Task { await engine.setGerman(on, isRealWord: Self.isEnglishWord) }
         }
+        if settings.formulas, !old.formulas { Task { await engine.prepareGaps() } }
         if old.rewriter != settings.rewriter {
             rewriter.warmUp()
             if isSealed, settings.rewriter != .apple { needsRestart = true }

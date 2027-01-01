@@ -114,6 +114,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var smartBudget = 1.5
     public var spokenPunctuation = true
     public var smartLists = true
+    /// Write spoken formulas as formulas.
+    public var formulas = true
     public var styles: [AppCategory: WritingStyle] = [:]
     public var livePreview = true
     public var sounds = true
@@ -164,6 +166,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         smartBudget = get(.smartBudget, d.smartBudget)
         spokenPunctuation = get(.spokenPunctuation, d.spokenPunctuation)
         smartLists = get(.smartLists, d.smartLists)
+        formulas = get(.formulas, d.formulas)
         styles = get(.styles, d.styles)
         livePreview = get(.livePreview, d.livePreview)
         sounds = get(.sounds, d.sounds)

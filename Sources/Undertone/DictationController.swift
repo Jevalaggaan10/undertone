@@ -92,12 +92,17 @@ final class DictationController {
         let settings = app.settings, watching = learnTask?.isCancelled == true ? learnTask : nil
         let pid = settings.screenNames && settings.model == .nano && [.code, .ai].contains(category) ? target?.processIdentifier : nil
         let names = Task.detached(priority: .userInitiated) { pid.map { ScreenNames.read($0) } ?? [] }
+        let bundle = target?.bundleIdentifier, app = settings.formulas ? target?.processIdentifier : nil
+        let style = Task.detached(priority: .userInitiated) { () -> MathStyle in
+            let window = app.map { ScreenNames.window(of: $0) } ?? ("", "")
+            return .of(bundleID: bundle, title: window.0, document: window.1)
+        }
         return Task { [self] in
             // A correction made just now counts already.
             await watching?.value
             await learning?.value
-            let lexicon = app.lexicon
-            return .init(hints: Hints(settings: settings, lexicon: lexicon, category: category, names: await names.value), lexicon: lexicon)
+            let lexicon = self.app.lexicon
+            return .init(hints: Hints(settings: settings, lexicon: lexicon, category: category, names: await names.value), lexicon: lexicon, mathStyle: await style.value)
         }
     }
 
